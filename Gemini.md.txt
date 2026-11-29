@@ -1,0 +1,20 @@
+# VyaparVoice v2.0 — Antigravity Workspace Rules (Always-On)
+
+## 1. Non-Negotiable Architecture Invariants
+- **Local-First Edge:** All POS checkouts, catalog lookups, and stock mutations MUST write to local browser storage (IndexedDB via Dexie.js + append-only event log) FIRST in under 150ms, then sync asynchronously to Supabase/FastAPI. The app must never crash or block when offline.
+- **Zero-LLM-Math:** LLMs (Gemini 2.5 Flash / Groq) ONLY extract structured slots (item alias, spoken qty, unit, customer name, intent). ALL price math, GST, bulk-to-loose conversions (Peti->Pkt, Strip->Tablet, Coil->Meter), and FEFO batch picks MUST be executed by 100% deterministic TypeScript/Python code.
+- **Tamper-Proof Audit Without Blockchain:** Every `CHECKOUT`, `STOCK_IN_OCR`, `STOCK_IN_VOICE`, and `STOCK_IN_MANUAL` event MUST chain its SHA-256 hash (`Web Crypto API` / `hashlib`) to `prev_hash`. Never use blockchain/Web3 libraries.
+- **NO Voiceprint Biometrics:** Completely ignore `design-reference/stitch_vyaparvoice_retail_erp/merchant_login_voiceprint_lock/`. Authentication is strictly **Mobile + WhatsApp/SMS OTP** and **4-Digit Offline Counter PIN** (empty 0/4 dots on load).
+
+## 2. Design & UI Invariants
+- Read `design-reference/stitch_vyaparvoice_retail_erp/vyaparvoice_tactile_retail/DESIGN.md` before building any component.
+- Mobile-first PWA layout centered cleanly on desktop (`max-w-[430px] mx-auto min-h-dvh shadow-2xl` wrapper) and full-bleed on mobile.
+- NEVER use `lh3.googleusercontent.com/aida/...` URLs; replace the brand logo with an inline SVG and remove decorative stock shelf photos.
+- NEVER use invalid Tailwind classes (`py-0.2`, `rounded-xs`, `shadow-xs`, `active:scale-98`, `gap- space-sm`).
+- On Tab 1 (Checkout POS), the Voice Orb + Running Total Dock MUST be `fixed bottom-16` above the `fixed bottom-0 h-16` bottom nav, with `pb-64` on `<main>` so no card is ever obscured.
+- Consistent demo identity everywhere: **Shree Ganesh Retail & Medical**, Jaipur, Rajasthan (`EDL-POS-JAIPUR-04`), anchored to **22 Nov 2026** (expiring batches in Dec 2026).
+
+## 3. Domain Accuracy Invariants
+- **Pharmacy:** Augmentin 625 Duo = Schedule H; Dolo 650 / Calpol 650 = OTC (Paracetamol 650mg). Never mix Kirana shelf labels into Medical mode.
+- **Stock OCR:** Keep scanned distributor bills strictly single-mode (Kirana bill with Sarso Tel + Parle-G so voice correction `"Parle-G 10 peti nahi, 8 peti"` mutates Line Item 2 live).
+- **Udhaar Reconciliation:** Raju Sharma's card and receipt must always match (`Prev Udhaar ₹246.00 + Today's Bill ₹94.00 = Total Due ₹340.00`).

@@ -1,0 +1,617 @@
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport">
+<meta content="mobile_blank" name="shell-type">
+<link href="https://fonts.googleapis.com" rel="preconnect">
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<style>
+    @layer base {
+      html, body {
+        width: 100vw;
+        margin: 0;
+        padding: 0;
+        min-height: 100vh;
+      }
+      body {
+        overscroll-behavior: none;
+      }
+      .pb-safe {
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+      }
+      .pt-safe {
+        padding-top: env(safe-area-inset-top, 0px);
+      }
+    }
+    ::-webkit-scrollbar {
+      display: none;
+    }
+    @keyframes wavePulse {
+      0%, 100% { height: 12px; }
+      50% { height: 38px; }
+    }
+    @keyframes orbGlow {
+      0%, 100% { transform: scale(1); opacity: 0.85; }
+      50% { transform: scale(1.08); opacity: 1; }
+    }
+    .wave-bar-1 { animation: wavePulse 1.2s ease-in-out infinite 0.1s; }
+    .wave-bar-2 { animation: wavePulse 0.9s ease-in-out infinite 0.3s; }
+    .wave-bar-3 { animation: wavePulse 1.4s ease-in-out infinite 0.05s; }
+    .wave-bar-4 { animation: wavePulse 0.8s ease-in-out infinite 0.4s; }
+    .wave-bar-5 { animation: wavePulse 1.1s ease-in-out infinite 0.2s; }
+    .wave-bar-6 { animation: wavePulse 1.3s ease-in-out infinite 0.5s; }
+    .wave-bar-7 { animation: wavePulse 0.7s ease-in-out infinite 0.15s; }
+    .orb-glow { animation: orbGlow 3s ease-in-out infinite; }
+  </style>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "background": "#f9f9ff",
+            "on-secondary-container": "#00714d",
+            "on-secondary-fixed": "#002113",
+            "on-primary-fixed-variant": "#3e3c8f",
+            "primary": "#1a146b",
+            "on-tertiary": "#ffffff",
+            "surface-dim": "#cfdaf2",
+            "tertiary-fixed": "#89f5e7",
+            "on-primary": "#ffffff",
+            "surface-tint": "#5654a8",
+            "on-error": "#ffffff",
+            "surface-container-low": "#f0f3ff",
+            "secondary-container": "#6cf8bb",
+            "on-error-container": "#93000a",
+            "on-tertiary-fixed": "#00201d",
+            "tertiary-fixed-dim": "#6bd8cb",
+            "surface-container": "#e7eeff",
+            "on-primary-container": "#9c9af4",
+            "on-surface": "#111c2d",
+            "on-surface-variant": "#474651",
+            "inverse-surface": "#131b2e",
+            "on-primary-fixed": "#100563",
+            "error": "#ba1a1a",
+            "primary-fixed-dim": "#c3c0ff",
+            "tertiary-container": "#00423c",
+            "surface-container-lowest": "#ffffff",
+            "outline-variant": "#c8c5d3",
+            "secondary-fixed": "#6ffbbe",
+            "surface": "#f9f9ff",
+            "on-secondary-fixed-variant": "#005236",
+            "primary-container": "#312e81",
+            "surface-bright": "#f9f9ff",
+            "secondary": "#006c49",
+            "emerald-action": "#00875a",
+            "emerald-action-hover": "#006c49",
+            "tertiary": "#002a26",
+            "surface-container-highest": "#d8e3fb",
+            "surface-container-high": "#dee8ff",
+            "on-tertiary-container": "#44b5a8",
+            "on-tertiary-fixed-variant": "#005049",
+            "on-secondary": "#ffffff",
+            "primary-fixed": "#e2dfff",
+            "inverse-on-surface": "#ecf1ff",
+            "surface-variant": "#d8e3fb",
+            "error-container": "#ffdad6",
+            "inverse-primary": "#c3c0ff",
+            "secondary-fixed-dim": "#4edea3",
+            "on-background": "#111c2d",
+            "outline": "#777682"
+          },
+          borderRadius: {
+            "DEFAULT": "0.25rem",
+            "lg": "0.5rem",
+            "xl": "0.75rem",
+            "2xl": "1rem",
+            "full": "9999px"
+          },
+          fontFamily: {
+            "headline-lg": ["Plus Jakarta Sans"],
+            "body-sm": ["Plus Jakarta Sans"],
+            "headline-lg-mobile": ["Plus Jakarta Sans"],
+            "data-display-md": ["JetBrains Mono"],
+            "headline-xl": ["Plus Jakarta Sans"],
+            "data-mono-sm": ["JetBrains Mono"],
+            "data-display-lg": ["JetBrains Mono"],
+            "headline-md": ["Plus Jakarta Sans"],
+            "headline-xl-mobile": ["Plus Jakarta Sans"],
+            "body-lg": ["Plus Jakarta Sans"],
+            "body-md": ["Plus Jakarta Sans"],
+            "label-caps": ["JetBrains Mono"]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+</head>
+<body class="bg-surface font-body-md text-on-surface antialiased flex flex-col min-h-screen selection:bg-secondary-container">
+<!-- Header -->
+<header class="fixed top-0 w-full z-40 pt-safe bg-surface/90 backdrop-blur-xl border-b border-surface-variant/40 shadow-xs">
+<div class="h-16 px-4 flex items-center justify-between">
+<!-- VyaparVoice v2.0 inline logo with custom indigo & emerald emblem -->
+<div class="flex items-center gap-2.5">
+<div class="w-10 h-10 rounded-xl bg-primary flex items-center justify-center shadow-md relative overflow-hidden flex-shrink-0">
+<div class="absolute inset-0 bg-gradient-to-tr from-primary via-primary-container to-secondary/30"></div>
+<!-- Inline SVG emblem: Microphone + Soundwave motif -->
+<svg class="relative z-10 w-6 h-6 text-secondary-fixed" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+<path d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path>
+<path d="M22 10v2M2 10v2M12 2v1" opacity="0.8" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"></path>
+</svg>
+</div>
+<div class="flex flex-col">
+<div class="flex items-center gap-1.5">
+<span class="font-headline-md text-lg tracking-tight text-primary font-extrabold leading-none">VyaparVoice</span>
+<span class="px-1.5 py-0.5 rounded text-[10px] font-label-caps font-bold bg-primary text-secondary-fixed">v2.0</span>
+</div>
+<span class="font-label-caps text-[10px] text-on-surface-variant tracking-wider uppercase mt-0.5 font-semibold">Rajasthan Node</span>
+</div>
+</div>
+<!-- Header actions: Offline Status + HI/EN toggle + Setup Settings Gear -->
+<div class="flex items-center gap-2">
+<div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary-container/40 border border-secondary/20">
+<span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span>
+<span class="font-data-mono-sm text-[11px] text-on-secondary-container font-semibold tracking-tight">SQLite 140ms Offline</span>
+</div>
+<!-- HI / EN Language Toggle -->
+<button class="px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-variant text-primary font-label-caps text-xs font-bold border border-outline-variant/40 transition-colors flex items-center gap-1" id="lang-toggle-btn" onclick="toggleLanguage()">
+<span class="material-symbols-outlined text-[14px]">translate</span>
+<span id="lang-label">HI / EN</span>
+</button>
+<!-- Setup Gear Icon -->
+<button class="w-9 h-9 rounded-lg bg-surface-container text-primary hover:bg-surface-variant flex items-center justify-center border border-outline-variant/40 transition-transform active:scale-95" onclick="openSetupModal()" title="Store Setup &amp; Hardware">
+<span class="material-symbols-outlined text-[20px]">settings</span>
+</button>
+</div>
+</div>
+</header>
+<!-- Main View -->
+<main class="flex flex-col relative w-full px-4 pt-20 pb-safe bg-surface flex-1 max-w-md mx-auto">
+<div class="flex flex-col w-full pb-8">
+<!-- Shop Identity Card -->
+<div class="mt-1 flex items-center justify-between p-3.5 rounded-2xl bg-surface-container-lowest border border-outline-variant/30 shadow-xs">
+<div class="flex items-center gap-3 min-w-0">
+<div class="w-11 h-11 rounded-xl bg-gradient-to-br from-primary-container to-primary text-on-primary flex items-center justify-center flex-shrink-0 shadow-sm">
+<span class="material-symbols-outlined text-[22px] text-secondary-fixed">storefront</span>
+</div>
+<div class="flex flex-col min-w-0">
+<div class="flex items-center gap-1.5">
+<span class="font-headline-md text-sm sm:text-base text-on-surface font-extrabold truncate" id="display-shop-name">Shree Ganesh Retail &amp; Medical</span>
+<span class="material-symbols-outlined text-secondary text-[16px] flex-shrink-0" style="font-variation-settings: 'FILL' 1;">verified</span>
+</div>
+<div class="flex items-center gap-1.5 text-on-surface-variant mt-0.5">
+<span class="font-label-caps text-[10px] uppercase bg-secondary-container/50 text-on-secondary-container px-1.5 py-0.5 rounded font-bold" id="display-badge-mode">Kirana + Medical</span>
+<span class="text-xs text-outline">•</span>
+<span class="font-body-sm text-xs text-on-surface-variant truncate">Jaipur, Rajasthan</span>
+</div>
+</div>
+</div>
+<button class="px-2.5 py-1.5 rounded-lg bg-surface-container text-primary hover:bg-surface-variant transition-colors flex items-center gap-1 flex-shrink-0 border border-outline-variant/40" onclick="openSetupModal()" title="Store Setup">
+<span class="material-symbols-outlined text-[16px]">tune</span>
+<span class="font-label-caps text-[10px] font-bold">SETUP</span>
+</button>
+</div>
+<!-- Auth Surface A: Entry Gate with Voiceprint Biometric Orb + Ergonomic PIN Pad -->
+<div class="mt-3 flex flex-col rounded-2xl bg-surface-container-lowest border border-outline-variant/30 shadow-sm overflow-hidden">
+<!-- Voiceprint Biometric Chamber -->
+
+<!-- 4-Digit Counter PIN Keypad (Consolidated Secondary Auth) -->
+<div class="p-4 flex flex-col bg-surface-container-lowest">
+<div class="flex items-center justify-between mb-2">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-primary text-[18px]">dialpad</span>
+<span class="font-headline-md text-xs font-bold text-on-surface uppercase tracking-wider">Or 4-Digit Quick PIN</span>
+</div>
+<span class="font-label-caps text-[10px] text-on-surface-variant font-semibold">COUNTER LOCK</span>
+</div>
+<!-- 4 PIN Dots Indicator: Initially EMPTY (0/4 filled, per specification) -->
+<div class="flex items-center justify-center gap-4 py-2.5 mb-3 bg-surface-container-low rounded-xl border border-outline-variant/30">
+<div class="w-3.5 h-3.5 rounded-full border-2 border-outline-variant/80 bg-surface-container-highest transition-all duration-150" id="pin-dot-1"></div>
+<div class="w-3.5 h-3.5 rounded-full border-2 border-outline-variant/80 bg-surface-container-highest transition-all duration-150" id="pin-dot-2"></div>
+<div class="w-3.5 h-3.5 rounded-full border-2 border-outline-variant/80 bg-surface-container-highest transition-all duration-150" id="pin-dot-3"></div>
+<div class="w-3.5 h-3.5 rounded-full border-2 border-outline-variant/80 bg-surface-container-highest transition-all duration-150" id="pin-dot-4"></div>
+</div>
+<!-- Tactile 3x4 Ergonomic Numeric Keypad (Keys 1-9, Backspace, 0, Green Checkmark) -->
+<div class="grid grid-cols-3 gap-2">
+<button class="h-12 sm:h-13 rounded-xl bg-surface-container-high hover:bg-surface-variant active:scale-95 text-on-surface font-data-display-md text-lg font-bold flex items-center justify-center border border-outline-variant/20 shadow-xs transition-all select-none" onclick="pressPin('1')">1</button>
+<button class="h-12 sm:h-13 rounded-xl bg-surface-container-high hover:bg-surface-variant active:scale-95 text-on-surface font-data-display-md text-lg font-bold flex items-center justify-center border border-outline-variant/20 shadow-xs transition-all select-none" onclick="pressPin('2')">2</button>
+<button class="h-12 sm:h-13 rounded-xl bg-surface-container-high hover:bg-surface-variant active:scale-95 text-on-surface font-data-display-md text-lg font-bold flex items-center justify-center border border-outline-variant/20 shadow-xs transition-all select-none" onclick="pressPin('3')">3</button>
+<button class="h-12 sm:h-13 rounded-xl bg-surface-container-high hover:bg-surface-variant active:scale-95 text-on-surface font-data-display-md text-lg font-bold flex items-center justify-center border border-outline-variant/20 shadow-xs transition-all select-none" onclick="pressPin('4')">4</button>
+<button class="h-12 sm:h-13 rounded-xl bg-surface-container-high hover:bg-surface-variant active:scale-95 text-on-surface font-data-display-md text-lg font-bold flex items-center justify-center border border-outline-variant/20 shadow-xs transition-all select-none" onclick="pressPin('5')">5</button>
+<button class="h-12 sm:h-13 rounded-xl bg-surface-container-high hover:bg-surface-variant active:scale-95 text-on-surface font-data-display-md text-lg font-bold flex items-center justify-center border border-outline-variant/20 shadow-xs transition-all select-none" onclick="pressPin('6')">6</button>
+<button class="h-12 sm:h-13 rounded-xl bg-surface-container-high hover:bg-surface-variant active:scale-95 text-on-surface font-data-display-md text-lg font-bold flex items-center justify-center border border-outline-variant/20 shadow-xs transition-all select-none" onclick="pressPin('7')">7</button>
+<button class="h-12 sm:h-13 rounded-xl bg-surface-container-high hover:bg-surface-variant active:scale-95 text-on-surface font-data-display-md text-lg font-bold flex items-center justify-center border border-outline-variant/20 shadow-xs transition-all select-none" onclick="pressPin('8')">8</button>
+<button class="h-12 sm:h-13 rounded-xl bg-surface-container-high hover:bg-surface-variant active:scale-95 text-on-surface font-data-display-md text-lg font-bold flex items-center justify-center border border-outline-variant/20 shadow-xs transition-all select-none" onclick="pressPin('9')">9</button>
+<!-- Backspace -->
+<button class="h-12 sm:h-13 rounded-xl bg-surface-container text-on-surface-variant hover:bg-surface-variant active:scale-95 flex items-center justify-center border border-outline-variant/20 shadow-xs transition-all select-none" onclick="clearPin()" title="Backspace">
+<span class="material-symbols-outlined text-[20px]">backspace</span>
+</button>
+<!-- 0 -->
+<button class="h-12 sm:h-13 rounded-xl bg-surface-container-high hover:bg-surface-variant active:scale-95 text-on-surface font-data-display-md text-lg font-bold flex items-center justify-center border border-outline-variant/20 shadow-xs transition-all select-none" onclick="pressPin('0')">0</button>
+<!-- Green Checkmark -->
+<button class="h-12 sm:h-13 rounded-xl bg-secondary-container hover:bg-secondary-fixed active:scale-95 text-on-secondary-container flex items-center justify-center border border-secondary/30 shadow-xs transition-all select-none" onclick="submitAuth()" title="Confirm Authentication">
+<span class="material-symbols-outlined text-[24px] font-bold">check</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Mode Quick Switcher Strip -->
+<div class="mt-3 flex items-center justify-between px-1">
+<span class="font-headline-md text-xs font-bold uppercase tracking-wider text-on-surface">Active Counter Mode</span>
+<button class="font-label-caps text-[11px] text-secondary hover:underline font-semibold flex items-center gap-1" onclick="openSetupModal()">
+<span>Configure Modes</span>
+<span class="material-symbols-outlined text-[14px]">chevron_right</span>
+</button>
+</div>
+<!-- Clean Data Mode Cards (Replacing stock photos) -->
+<div class="mt-2 grid grid-cols-3 gap-2">
+<!-- Kirana -->
+<div class="p-2.5 rounded-xl border border-outline-variant/40 bg-surface-container-low hover:bg-surface-container-lowest shadow-xs cursor-pointer flex flex-col justify-between transition-all" id="card-mode-kirana" onclick="selectActiveMode('kirana')">
+<div class="flex items-center justify-between">
+<div class="w-7 h-7 rounded-lg bg-secondary-container text-on-secondary-container flex items-center justify-center">
+<span class="material-symbols-outlined text-[16px]">shopping_cart</span>
+</div>
+<span id="badge-kirana" class="w-3.5 h-3.5 rounded-full border border-outline-variant"></span>
+</div>
+<div class="mt-2">
+<span class="font-headline-md text-xs font-bold text-on-surface block leading-tight">Kirana</span>
+<span class="font-label-caps text-[9px] text-on-surface-variant block mt-0.5">Weighing Sync</span>
+</div>
+</div>
+<!-- Medical -->
+<div class="p-2.5 rounded-xl border border-outline-variant/40 bg-surface-container-low hover:bg-surface-container-lowest shadow-xs cursor-pointer flex flex-col justify-between transition-all" id="card-mode-medical" onclick="selectActiveMode('medical')">
+<div class="flex items-center justify-between">
+<div class="w-7 h-7 rounded-lg bg-primary-container text-secondary-fixed flex items-center justify-center">
+<span class="material-symbols-outlined text-[16px]">medication</span>
+</div>
+<span id="badge-medical" class="w-3.5 h-3.5 rounded-full border border-outline-variant"></span>
+</div>
+<div class="mt-2">
+<span class="font-headline-md text-xs font-bold text-on-surface block leading-tight">Medical</span>
+<span class="font-label-caps text-[9px] text-on-surface-variant block mt-0.5">FEFO &amp; Expiry</span>
+</div>
+</div>
+<!-- Electrical -->
+<div class="p-2.5 rounded-xl border-2 border-secondary bg-surface-container-lowest shadow-xs cursor-pointer flex flex-col justify-between transition-all" id="card-mode-electrical" onclick="selectActiveMode('electrical')">
+<div class="flex items-center justify-between">
+<div class="w-7 h-7 rounded-lg bg-surface-container-highest text-on-surface-variant flex items-center justify-center">
+<span class="material-symbols-outlined text-[16px]">electrical_services</span>
+</div>
+<span id="badge-electrical" class="material-symbols-outlined text-secondary text-[16px]" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+</div>
+<div class="mt-2">
+<span class="font-headline-md text-xs font-bold text-on-surface block leading-tight">Electrical</span>
+<span class="font-label-caps text-[9px] text-on-surface-variant block mt-0.5">Spool &amp; Wattage</span>
+</div>
+</div>
+</div>
+<!-- Offline Integrity Guarantee Data Card -->
+<div class="mt-3 p-3.5 rounded-2xl bg-surface-container-low border border-outline-variant/30 flex flex-col gap-2 shadow-xs">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-secondary text-[18px]">verified_user</span>
+<span class="font-headline-md text-xs font-bold text-on-surface uppercase tracking-wider">Offline Integrity Guarantee</span>
+</div>
+<span class="font-data-mono-sm text-[11px] font-bold text-primary px-2 py-0.5 rounded bg-primary-fixed">AES-256</span>
+</div>
+<div class="grid grid-cols-2 gap-2 text-xs py-1.5 px-2 rounded-xl bg-surface-container-highest/50 font-data-mono-sm">
+<div class="flex flex-col">
+<span class="text-[10px] text-on-surface-variant">Device Cryptographic Salt</span>
+<span class="font-bold text-primary truncate">EDL-POS-JAIPUR-04</span>
+</div>
+<div class="flex flex-col text-right">
+<span class="text-[10px] text-on-surface-variant">System Verified Date</span>
+<span class="font-bold text-on-surface">22 Nov 2026</span>
+</div>
+</div>
+<p class="font-body-sm text-xs text-on-surface-variant leading-relaxed">
+          Hardware-backed SQLite Keystore. Zero-cloud dependency for retail voice transactions. Auto-syncs encrypted ledger when connected.
+        </p>
+</div>
+<!-- Bottom Floating Call-To-Action Dock -->
+<div class="mt-4 flex flex-col gap-2">
+<!-- High-Contrast Emerald Primary CTA Button -->
+<button class="w-full h-14 rounded-xl bg-[#00875a] hover:bg-[#00714d] active:scale-[0.99] text-white font-headline-md text-base font-bold flex items-center justify-center gap-2.5 shadow-lg shadow-emerald-900/20 transition-all select-none" id="main-cta-button" onclick="handleStartCounter()">
+<span class="material-symbols-outlined text-secondary-fixed text-[24px]">point_of_sale</span>
+<span id="cta-text">Open Counter &amp; Start POS</span>
+<span class="material-symbols-outlined text-secondary-fixed text-[20px]">arrow_forward</span>
+</button>
+<!-- Hardware Status Pills -->
+<div class="flex items-center justify-center gap-2 text-[11px] font-data-mono-sm text-on-surface-variant">
+<span class="inline-flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+<span>Thermal POS: Connected</span>
+</span>
+<span>•</span>
+<span class="inline-flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+<span>Scale: Synced</span>
+</span>
+</div>
+</div>
+</div>
+</main>
+<!-- Surface B: Single-Page Store Setup Modal -->
+<div class="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 hidden transition-opacity duration-200" id="setup-modal">
+<div class="bg-surface-container-lowest w-full max-w-lg max-h-[92vh] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in duration-200">
+<!-- Modal Header -->
+<div class="px-5 py-4 bg-primary text-on-primary flex items-center justify-between">
+<div class="flex items-center gap-2.5">
+<div class="w-8 h-8 rounded-lg bg-primary-container text-secondary-fixed flex items-center justify-center">
+<span class="material-symbols-outlined text-[20px]">store</span>
+</div>
+<div class="flex flex-col">
+<h2 class="font-headline-md text-base font-bold text-white">Store Setup &amp; Hardware</h2>
+<span class="font-label-caps text-[10px] text-secondary-fixed">VyaparVoice v2.0 POS Config</span>
+</div>
+</div>
+<button class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors" onclick="closeSetupModal()">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</div>
+<!-- Modal Body (Scrollable form) -->
+<div class="p-5 overflow-y-auto space-y-4">
+<!-- Shop Name & Basic Info -->
+<div>
+<label class="block font-headline-md text-xs font-bold text-on-surface mb-1">Shop Name / Business Title</label>
+<input class="w-full px-3 py-2 text-sm rounded-xl border border-outline-variant bg-surface-container-low focus:bg-surface-container-lowest focus:border-primary focus:ring-1 focus:ring-primary outline-none font-headline-md text-on-surface" id="modal-shop-name" type="text" value="Shree Ganesh Retail &amp; Medical">
+</div>
+<!-- 3-Mode Selector -->
+<div>
+<label class="block font-headline-md text-xs font-bold text-on-surface mb-1.5">Trade Operational Modes (Multi-Select)</label>
+<div class="grid grid-cols-3 gap-2">
+<label class="flex flex-col p-2.5 rounded-xl border border-secondary bg-secondary-container/20 cursor-pointer">
+<div class="flex items-center justify-between">
+<span class="material-symbols-outlined text-secondary text-[18px]">shopping_cart</span>
+<input checked="" class="rounded text-secondary focus:ring-secondary" id="modal-mode-kirana" type="checkbox">
+</div>
+<span class="font-headline-md text-xs font-bold text-on-surface mt-1">Kirana</span>
+<span class="text-[9px] text-on-surface-variant font-data-mono-sm">Loose weight</span>
+</label>
+<label class="flex flex-col p-2.5 rounded-xl border border-secondary bg-secondary-container/20 cursor-pointer">
+<div class="flex items-center justify-between">
+<span class="material-symbols-outlined text-primary text-[18px]">medication</span>
+<input checked="" class="rounded text-primary focus:ring-primary" id="modal-mode-medical" type="checkbox">
+</div>
+<span class="font-headline-md text-xs font-bold text-on-surface mt-1">Medical</span>
+<span class="text-[9px] text-on-surface-variant font-data-mono-sm">FEFO &amp; Salts</span>
+</label>
+<label class="flex flex-col p-2.5 rounded-xl border border-outline-variant bg-surface-container-low cursor-pointer">
+<div class="flex items-center justify-between">
+<span class="material-symbols-outlined text-on-surface-variant text-[18px]">electrical_services</span>
+<input class="rounded text-primary focus:ring-primary" id="modal-mode-electrical" type="checkbox">
+</div>
+<span class="font-headline-md text-xs font-bold text-on-surface mt-1">Electrical</span>
+<span class="text-[9px] text-on-surface-variant font-data-mono-sm">Spools &amp; Wire</span>
+</label>
+</div>
+</div>
+<!-- Address, City, Pincode -->
+<div class="space-y-2">
+<div>
+<label class="block font-headline-md text-xs font-bold text-on-surface mb-1">Store Address</label>
+<input class="w-full px-3 py-2 text-sm rounded-xl border border-outline-variant bg-surface-container-low font-body-md text-on-surface" id="modal-address" type="text" value="Plot 42, Johari Bazar Road">
+</div>
+<div class="grid grid-cols-2 gap-2">
+<div>
+<label class="block font-headline-md text-xs font-bold text-on-surface mb-1">City / District</label>
+<input class="w-full px-3 py-2 text-sm rounded-xl border border-outline-variant bg-surface-container-low font-body-md text-on-surface" id="modal-city" type="text" value="Jaipur, Rajasthan">
+</div>
+<div>
+<label class="block font-headline-md text-xs font-bold text-on-surface mb-1">Pincode</label>
+<input class="w-full px-3 py-2 text-sm rounded-xl border border-outline-variant bg-surface-container-low font-data-mono-sm text-on-surface" id="modal-pincode" type="text" value="302003">
+</div>
+</div>
+</div>
+<!-- Tax & Regulatory Licenses -->
+<div class="border-t border-outline-variant/30 pt-3 space-y-2">
+<div class="flex items-center justify-between">
+<span class="font-headline-md text-xs font-bold uppercase tracking-wider text-on-surface">Tax &amp; Statutory Licenses</span>
+<span class="font-label-caps text-[10px] text-secondary font-bold">GST Compliant</span>
+</div>
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+<div>
+<label class="block text-[11px] font-semibold text-on-surface-variant mb-0.5">GSTIN Number</label>
+<input class="w-full px-3 py-1.5 text-xs font-data-mono-sm rounded-lg border border-outline-variant bg-surface-container-low uppercase" type="text" value="08AABCS1429B1Z8">
+</div>
+<div>
+<label class="block text-[11px] font-semibold text-on-surface-variant mb-0.5">Drug License (20B / 21B)</label>
+<input class="w-full px-3 py-1.5 text-xs font-data-mono-sm rounded-lg border border-outline-variant bg-surface-container-low uppercase" type="text" value="RJ-JP-2023-DL-9821">
+</div>
+<div>
+<label class="block text-[11px] font-semibold text-on-surface-variant mb-0.5">FSSAI License (Kirana)</label>
+<input class="w-full px-3 py-1.5 text-xs font-data-mono-sm rounded-lg border border-outline-variant bg-surface-container-low" type="text" value="12224026000189">
+</div>
+<div>
+<label class="block text-[11px] font-semibold text-on-surface-variant mb-0.5">BIS / ISI Electrical Ref</label>
+<input class="w-full px-3 py-1.5 text-xs font-data-mono-sm rounded-lg border border-outline-variant bg-surface-container-low" placeholder="Optional for Hardware" type="text" value="BIS-REG-8472-A">
+</div>
+</div>
+</div>
+<!-- Hardware & Bluetooth Peripherals Toggles -->
+<div class="border-t border-outline-variant/30 pt-3">
+<span class="block font-headline-md text-xs font-bold uppercase tracking-wider text-on-surface mb-2">Counter Hardware (Bluetooth / USB)</span>
+<div class="space-y-2">
+<!-- Thermal Printer Toggle -->
+<div class="flex items-center justify-between p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
+<div class="flex items-center gap-2.5">
+<span class="material-symbols-outlined text-primary text-[20px]">print</span>
+<div>
+<span class="font-headline-md text-xs font-bold text-on-surface block">Thermal POS Printer (58/80mm)</span>
+<span class="font-label-caps text-[9px] text-secondary font-semibold">TVS RP-3150 • Connected USB-02</span>
+</div>
+</div>
+<input checked="" class="w-4 h-4 text-secondary focus:ring-secondary rounded" type="checkbox">
+</div>
+<!-- Weighing Scale Toggle -->
+<div class="flex items-center justify-between p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
+<div class="flex items-center gap-2.5">
+<span class="material-symbols-outlined text-primary text-[20px]">scale</span>
+<div>
+<span class="font-headline-md text-xs font-bold text-on-surface block">Electronic Weighing Scale</span>
+<span class="font-label-caps text-[9px] text-secondary font-semibold">Essae DS-215 • Bluetooth Paired</span>
+</div>
+</div>
+<input checked="" class="w-4 h-4 text-secondary focus:ring-secondary rounded" type="checkbox">
+</div>
+<!-- Barcode Scanner Gun -->
+<div class="flex items-center justify-between p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/30">
+<div class="flex items-center gap-2.5">
+<span class="material-symbols-outlined text-primary text-[20px]">qr_code_scanner</span>
+<div>
+<span class="font-headline-md text-xs font-bold text-on-surface block">Wireless Barcode / QR Scanner</span>
+<span class="font-label-caps text-[9px] text-on-surface-variant font-semibold">Honeywell 1472g • HID Ready</span>
+</div>
+</div>
+<input checked="" class="w-4 h-4 text-secondary focus:ring-secondary rounded" type="checkbox">
+</div>
+</div>
+</div>
+</div>
+<!-- Modal Footer -->
+<div class="p-4 bg-surface-container-low border-t border-outline-variant/30 flex items-center justify-end gap-2">
+<button class="px-4 py-2 rounded-xl text-on-surface-variant hover:bg-surface-variant text-xs font-headline-md font-semibold transition-colors" onclick="closeSetupModal()">
+          Cancel
+        </button>
+<button class="px-5 py-2 rounded-xl bg-primary text-on-primary hover:bg-primary-container text-xs font-headline-md font-bold transition-all shadow-sm flex items-center gap-1.5" onclick="saveStoreSetup()">
+<span class="material-symbols-outlined text-[16px]">save</span>
+<span>Save Configuration</span>
+</button>
+</div>
+</div>
+</div>
+<script>
+    // PIN state initially empty: 0/4 digits filled
+    let enteredPin = "";
+    let isHindi = false;
+
+    function pressPin(digit) {
+      if (enteredPin.length < 4) {
+        enteredPin += digit;
+        updatePinDisplay();
+        if (enteredPin.length === 4) {
+          setTimeout(() => {
+            handleStartCounter();
+          }, 250);
+        }
+      }
+    }
+
+    function clearPin() {
+      if (enteredPin.length > 0) {
+        enteredPin = enteredPin.slice(0, -1);
+        updatePinDisplay();
+      }
+    }
+
+    function updatePinDisplay() {
+      for (let i = 1; i <= 4; i++) {
+        const dot = document.getElementById('pin-dot-' + i);
+        if (dot) {
+          if (i <= enteredPin.length) {
+            dot.className = "w-3.5 h-3.5 rounded-full bg-primary border-2 border-primary shadow-sm scale-110 transition-all duration-150";
+          } else {
+            dot.className = "w-3.5 h-3.5 rounded-full border-2 border-outline-variant/80 bg-surface-container-highest transition-all duration-150";
+          }
+        }
+      }
+    }
+
+    function submitAuth() {
+      if (enteredPin.length >= 4) {
+        handleStartCounter();
+      } else {
+        // Quick visual shake / simulate voice trigger
+        simulateVoiceAuth();
+      }
+    }
+
+    function simulateVoiceAuth() {
+      const matchLabel = document.getElementById('match-percent');
+      if (matchLabel) {
+        matchLabel.innerText = "Voiceprint Matched 99.8%";
+        matchLabel.className = "text-secondary font-bold text-xs";
+      }
+      handleStartCounter();
+    }
+
+    function handleStartCounter() {
+      const btn = document.getElementById('main-cta-button');
+      const text = document.getElementById('cta-text');
+      if (btn && text) {
+        btn.classList.remove('bg-[#00875a]');
+        btn.classList.add('bg-primary');
+        text.innerText = isHindi ? "काउंटर ऑथेंटिकेट हो रहा है..." : "Authenticating Counter Node...";
+        
+        setTimeout(() => {
+          btn.classList.remove('bg-primary');
+          btn.classList.add('bg-secondary');
+          text.innerText = isHindi ? "काउंटर सक्रिय! टर्मिनल ओपन" : "Terminal Unlocked • Welcome!";
+          btn.firstElementChild.innerText = "done_all";
+        }, 700);
+      }
+    }
+
+    function selectActiveMode(mode) {
+      const modes = ['kirana', 'medical', 'electrical'];
+      modes.forEach(m => {
+        const card = document.getElementById('card-mode-' + m);
+        const badge = document.getElementById('badge-' + m);
+        if (m === mode) {
+          card.className = "p-2.5 rounded-xl border-2 border-secondary bg-surface-container-lowest shadow-xs cursor-pointer flex flex-col justify-between transition-all";
+          badge.outerHTML = `<span id="badge-${m}" class="material-symbols-outlined text-secondary text-[16px]" style="font-variation-settings: 'FILL' 1;">check_circle</span>`;
+        } else {
+          card.className = "p-2.5 rounded-xl border border-outline-variant/40 bg-surface-container-low hover:bg-surface-container-lowest shadow-xs cursor-pointer flex flex-col justify-between transition-all";
+          badge.outerHTML = `<span id="badge-${m}" class="w-3.5 h-3.5 rounded-full border border-outline-variant"></span>`;
+        }
+      });
+    }
+
+    // HI / EN Toggle
+    function toggleLanguage() {
+      isHindi = !isHindi;
+      const label = document.getElementById('lang-label');
+      const cta = document.getElementById('cta-text');
+      if (label) {
+        label.innerText = isHindi ? "हिंदी (HI)" : "HI / EN";
+      }
+      if (cta) {
+        cta.innerText = isHindi ? "काउंटर खोलें व POS शुरू करें" : "Open Counter & Start POS";
+      }
+    }
+
+    // Store Setup Modal Controls
+    function openSetupModal() {
+      const modal = document.getElementById('setup-modal');
+      if (modal) {
+        modal.classList.remove('hidden');
+      }
+    }
+
+    function closeSetupModal() {
+      const modal = document.getElementById('setup-modal');
+      if (modal) {
+        modal.classList.add('hidden');
+      }
+    }
+
+    function saveStoreSetup() {
+      const input = document.getElementById('modal-shop-name');
+      const display = document.getElementById('display-shop-name');
+      if (input && display && input.value.trim() !== "") {
+        display.innerText = input.value.trim();
+      }
+      closeSetupModal();
+    }
+  </script>
+
+
+</body></html>

@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/><meta content="mobile_tab" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{width:100%;margin:0;padding:0;min-height:100%;}body{overscroll-behavior-y:none;-webkit-tap-highlight-color:transparent;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { "colors": { "on-primary-fixed-variant": "#3e3c8f", "tertiary-fixed-dim": "#6bd8cb", "on-tertiary-fixed": "#00201d", "background": "#f9f9ff", "surface-container-low": "#f0f3ff", "surface-tint": "#5654a8", "on-primary-container": "#9c9af4", "tertiary-container": "#00423c", "surface-bright": "#f9f9ff", "secondary-fixed-dim": "#4edea3", "inverse-primary": "#c3c0ff", "on-tertiary-fixed-variant": "#005049", "tertiary": "#002a26", "secondary-fixed": "#6ffbbe", "surface-container-high": "#dee8ff", "on-surface-variant": "#474651", "on-tertiary-container": "#44b5a8", "on-secondary-container": "#00714d", "primary-fixed": "#e2dfff", "secondary-container": "#6cf8bb", "on-error": "#ffffff", "surface-container-highest": "#d8e3fb", "primary": "#1a146b", "on-primary": "#ffffff", "on-secondary-fixed-variant": "#005236", "inverse-surface": "#263143", "surface-container-lowest": "#ffffff", "error-container": "#ffdad6", "surface-dim": "#cfdaf2", "on-error-container": "#93000a", "surface": "#f9f9ff", "surface-container": "#e7eeff", "outline": "#777682", "on-tertiary": "#ffffff", "on-secondary": "#ffffff", "tertiary-fixed": "#89f5e7", "on-background": "#111c2d", "outline-variant": "#c8c5d3", "primary-fixed-dim": "#c3c0ff", "primary-container": "#312e81", "on-primary-fixed": "#100563", "inverse-on-surface": "#ecf1ff", "secondary": "#006c49", "on-surface": "#111c2d", "on-secondary-fixed": "#002113", "error": "#ba1a1a", "surface-variant": "#d8e3fb" }, "borderRadius": { "DEFAULT": "0.25rem", "lg": "0.5rem", "xl": "0.75rem", "full": "9999px" }, "spacing": { "space-md": "1rem", "margin-desktop": "2rem", "gutter-desktop": "1.5rem", "space-xl": "2.5rem", "space-sm": "0.5rem", "gutter": "1rem", "space-lg": "1.5rem", "margin-tablet": "1.5rem", "margin": "1rem", "space-xs": "0.25rem" }, "fontFamily": { "body-sm": ["Plus Jakarta Sans"], "data-display-lg": ["JetBrains Mono"], "headline-lg": ["Plus Jakarta Sans"], "headline-md": ["Plus Jakarta Sans"], "label-caps": ["JetBrains Mono"], "headline-lg-mobile": ["Plus Jakarta Sans"], "headline-xl-mobile": ["Plus Jakarta Sans"], "data-mono-sm": ["JetBrains Mono"], "headline-xl": ["Plus Jakarta Sans"], "data-display-md": ["JetBrains Mono"], "body-lg": ["Plus Jakarta Sans"], "body-md": ["Plus Jakarta Sans"] }, "fontSize": { "body-sm": ["13px", { "lineHeight": "18px", "fontWeight": "400" }], "data-display-lg": ["24px", { "lineHeight": "32px", "fontWeight": "700" }], "headline-lg": ["28px", { "lineHeight": "36px", "fontWeight": "600" }], "headline-md": ["20px", { "lineHeight": "28px", "fontWeight": "600" }], "label-caps": ["11px", { "lineHeight": "16px", "letterSpacing": "0.06em", "fontWeight": "600" }], "headline-lg-mobile": ["22px", { "lineHeight": "30px", "fontWeight": "600" }], "headline-xl-mobile": ["28px", { "lineHeight": "36px", "fontWeight": "700" }], "data-mono-sm": ["13px", { "lineHeight": "18px", "letterSpacing": "-0.01em", "fontWeight": "500" }], "headline-xl": ["36px", { "lineHeight": "44px", "fontWeight": "700" }], "data-display-md": ["16px", { "lineHeight": "24px", "fontWeight": "600" }], "body-lg": ["18px", { "lineHeight": "26px", "fontWeight": "500" }], "body-md": ["15px", { "lineHeight": "22px", "fontWeight": "400" }] } } } }</script><style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style></head><body class="bg-background font-body-md text-body-md text-on-surface antialiased min-h-screen flex flex-col justify-between max-w-[390px] mx-auto shadow-2xl relative select-none">
+<!-- Top Global Branding Header -->
+<header class="fixed top-0 max-w-[390px] w-full z-50 bg-surface/90 backdrop-blur-xl border-b border-surface-container-high shadow-[0_1px_6px_rgba(0,0,0,0.03)] pt-safe">
+<div class="h-16 px-3 flex items-center justify-between gap-2">
+<!-- Brand & Metadata -->
+<div class="flex items-center gap-2 min-w-0">
+<!-- VyaparVoice Emblem SVG -->
+<div class="w-9 h-9 rounded-xl bg-gradient-to-br from-primary to-primary-container flex items-center justify-center shadow-md flex-shrink-0">
+<svg class="w-5 h-5 text-amber-400" fill="currentColor" viewbox="0 0 24 24">
+<path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 14.5v-9l6 4.5-6 4.5z"></path>
+</svg>
+</div>
+<div class="flex flex-col min-w-0">
+<div class="flex items-center gap-1.5 truncate">
+<span class="font-headline-md text-[14px] text-primary font-bold tracking-tight truncate leading-tight">Shree Ganesh Retail &amp; Med.</span>
+</div>
+<span class="font-label-caps text-[10px] text-on-surface-variant truncate">Jaipur · EDL-POS-04 · 22 Nov '26</span>
+</div>
+</div>
+<!-- Right Status Controls -->
+<div class="flex items-center gap-1.5 flex-shrink-0">
+<div class="flex items-center gap-1 px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-secondary-container border border-secondary/20">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary animate-pulse"></span>
+<span class="font-data-mono-sm text-[11px] font-semibold">140ms SQLite</span>
+</div>
+<button aria-label="Settings" class="w-8 h-8 rounded-full bg-surface-container-low hover:bg-surface-container flex items-center justify-center text-on-surface-variant active:scale-95 transition-transform" type="button">
+<span class="material-symbols-outlined text-[19px]">settings</span>
+</button>
+</div>
+</div>
+</header>
+<!-- Main Scrollable Area -->
+<main class="flex-1 flex flex-col relative w-full pt-[72px] pb-64 px-3 space-y-3.5 overflow-y-auto">
+<!-- Unified StoreModeSwitcher -->
+<section class="w-full">
+<div class="bg-surface-container-low p-1 rounded-xl shadow-inner flex items-center justify-between gap-1 border border-surface-container-high/60">
+<button class="flex-1 py-1.5 rounded-lg text-center font-label-caps text-[11px] text-on-surface-variant hover:text-on-surface transition-colors flex items-center justify-center gap-1" type="button">
+<span class="material-symbols-outlined text-[15px]">local_grocery_store</span>
+<span>Kirana</span>
+</button>
+<button class="flex-1 py-1.5 rounded-lg text-center font-label-caps text-[11px] text-on-surface-variant hover:text-on-surface transition-colors flex items-center justify-center gap-1" type="button">
+<span class="material-symbols-outlined text-[15px]">medication</span>
+<span>Medical</span>
+</button>
+<!-- ACTIVE Electrical with amber accent & bold weight -->
+<button class="flex-1 py-1.5 rounded-lg text-center font-label-caps text-[11px] bg-amber-600 text-white font-bold shadow-md flex items-center justify-center gap-1 ring-1 ring-amber-400" type="button">
+<span class="material-symbols-outlined text-[15px]" style="font-variation-settings: 'FILL' 1;">bolt</span>
+<span>Electrical</span>
+</button>
+</div>
+</section>
+<!-- Live Hinglish Voice Transcript Box -->
+<section class="bg-surface-container-lowest rounded-xl p-3 shadow-sm border border-amber-500/20 bg-gradient-to-r from-amber-50/50 via-surface-container-lowest to-surface-container-low">
+<div class="flex items-center justify-between pb-1 mb-1 border-b border-surface-container-low">
+<div class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-amber-500 animate-ping"></span>
+<span class="font-label-caps text-[10px] uppercase font-bold text-amber-800 tracking-wider">Live Voice ASR (Hinglish)</span>
+</div>
+<div class="flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-data-mono-sm text-[10px] font-semibold">
+<span class="material-symbols-outlined text-[12px] text-amber-600">verified</span> 98% Conf
+        </div>
+</div>
+<div class="flex items-start gap-2.5 pt-1">
+<div class="w-7 h-7 rounded-lg bg-amber-500/10 text-amber-700 flex items-center justify-center flex-shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[18px]">record_voice_over</span>
+</div>
+<div class="flex-1 min-w-0">
+<p class="font-body-md text-[14px] text-on-surface font-semibold italic leading-snug">
+            "Finolex pandrah meter do aur Havells MCB ek piece"
+          </p>
+<!-- Speech Waveform Simulation -->
+<div class="flex items-center gap-1 mt-2">
+<span class="h-1.5 w-1 bg-amber-500 rounded-full"></span>
+<span class="h-3 w-1 bg-amber-600 rounded-full"></span>
+<span class="h-4.5 w-1 bg-amber-500 rounded-full"></span>
+<span class="h-2.5 w-1 bg-amber-600 rounded-full"></span>
+<span class="h-5 w-1 bg-amber-700 rounded-full"></span>
+<span class="h-3.5 w-1 bg-amber-600 rounded-full"></span>
+<span class="h-2 w-1 bg-amber-500 rounded-full"></span>
+<span class="font-data-mono-sm text-[10px] text-on-surface-variant ml-1.5">Edge VAD · Dual Parser Matched</span>
+</div>
+</div>
+</div>
+</section>
+<!-- Active Cart Content: Cable Loose Deduction Tracker -->
+<section class="space-y-2">
+<div class="flex items-center justify-between px-1">
+<span class="font-label-caps text-[11px] font-bold uppercase text-on-surface-variant tracking-wider flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px] text-secondary">shopping_cart</span> Billed Items (1 Confirmed)
+        </span>
+<span class="font-label-caps text-[10px] text-primary font-semibold cursor-pointer flex items-center gap-0.5 hover:underline">
+<span class="material-symbols-outlined text-[13px]">content_cut</span> Reel Cut Spec
+        </span>
+</div>
+<div class="bg-surface-container-lowest rounded-xl p-3.5 shadow-sm border border-surface-container-high/80 relative">
+<div class="flex items-start justify-between gap-2">
+<div class="flex-1 min-w-0">
+<div class="flex items-center gap-1.5 mb-1">
+<span class="px-2 py-0.5 rounded-full bg-primary-fixed text-primary font-label-caps text-[10px] font-bold">Wire / Cable</span>
+<span class="font-data-mono-sm text-[10px] text-on-surface-variant">HSN: 8544</span>
+</div>
+<h3 class="font-body-lg text-[15px] text-on-background font-bold truncate">Finolex 2.5mm FR Wire (Red)</h3>
+<p class="font-data-mono-sm text-[12px] text-on-surface-variant mt-0.5">Rate: ₹45.00/meter</p>
+</div>
+<!-- Item Price and Delete -->
+<div class="flex flex-col items-end flex-shrink-0">
+<span class="font-data-display-md text-data-display-md text-primary font-bold">₹675.00</span>
+<button class="mt-1 text-on-surface-variant hover:text-error p-1 rounded active:bg-error-container" title="Remove" type="button">
+<span class="material-symbols-outlined text-[18px]">delete_outline</span>
+</button>
+</div>
+</div>
+<!-- Reel cutting progress bar showing 15m/90m cut with +/- meter buttons -->
+<div class="mt-3 bg-surface-container-low rounded-lg p-2.5 border border-surface-container-high">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[16px] text-primary">straighten</span>
+<span class="font-data-mono-sm text-[13px] font-bold text-primary">15m Cut</span>
+<span class="font-data-mono-sm text-[11px] text-on-surface-variant">from 90m Reel</span>
+</div>
+<!-- +/- meter controls -->
+<div class="flex items-center gap-1 bg-surface-container-lowest px-1 py-0.5 rounded-md border border-surface-container-high">
+<button class="w-6 h-6 rounded flex items-center justify-center text-primary font-bold hover:bg-surface-container text-[14px]" type="button">-</button>
+<span class="font-data-mono-sm text-[12px] px-1 font-bold text-on-surface">15m</span>
+<button class="w-6 h-6 rounded flex items-center justify-center text-primary font-bold hover:bg-surface-container text-[14px]" type="button">+</button>
+</div>
+</div>
+<!-- Progress Bar (15 / 90 = 16.6% cut, 83.3% remaining) -->
+<div class="w-full bg-surface-container-highest h-2 rounded-full mt-2 overflow-hidden flex">
+<div class="bg-amber-600 h-full" style="width: 16.6%;"></div>
+<div class="bg-emerald-600 h-full" style="width: 83.4%;"></div>
+</div>
+<div class="flex items-center justify-between mt-1.5">
+<span class="font-label-caps text-[10px] text-amber-700 font-semibold">15m Billed Cut</span>
+<span class="font-label-caps text-[10px] text-emerald-800 font-semibold flex items-center gap-0.5">
+<span class="material-symbols-outlined text-[12px] text-emerald-600">inventory_2</span> 75m remaining on reel
+            </span>
+</div>
+</div>
+<!-- Warranty & Certification Chips -->
+<div class="mt-2.5 flex flex-wrap items-center gap-1.5">
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-fixed text-primary font-label-caps text-[10px]">
+<span class="material-symbols-outlined text-[12px]">shield</span> 24M Warranty
+          </span>
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-label-caps text-[10px]">
+<span class="material-symbols-outlined text-[12px]">verified</span> ISI Marked 694
+          </span>
+<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-secondary-container font-label-caps text-[10px]">
+<span class="material-symbols-outlined text-[12px]">local_fire_department</span> Flame Retardant
+          </span>
+</div>
+</div>
+</section>
+<!-- 2PC Clarification Card: Havells MCB Amperage Disambiguation -->
+<section class="bg-surface-container-lowest rounded-xl p-3.5 shadow-md border-2 border-amber-400 space-y-3 relative overflow-hidden">
+<!-- Card Banner -->
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping"></span>
+<span class="font-headline-md text-[15px] font-bold text-amber-950">Awaiting Specification</span>
+</div>
+<div class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-label-caps text-[10px] font-bold flex items-center gap-1">
+<span class="material-symbols-outlined text-[12px]">psychology</span> 0.78 Acoustic Conf.
+        </div>
+</div>
+<!-- Spoken Query Prompt Callout -->
+<div class="bg-amber-50/80 rounded-xl p-2.5 border border-amber-200">
+<p class="font-label-caps text-[10px] font-bold text-amber-800 uppercase tracking-wide">Pending Clarification Question:</p>
+<p class="font-body-lg text-[15px] font-bold text-amber-950 italic mt-0.5">
+          "Havells MCB: 16 Amp ya 32 Amp?"
+        </p>
+<p class="font-body-sm text-[11px] text-on-surface-variant mt-0.5">Item requested: Havells Euro-II Series C-Curve</p>
+</div>
+<!-- Clear voice/touch action chips with amber accent borders and high-touch targets (min 48px hit zone) -->
+<div class="space-y-2">
+<span class="font-label-caps text-[10px] uppercase font-bold text-on-surface-variant block px-0.5">Choose or Speak option:</span>
+<!-- Option A: 16 Amp -->
+<button class="w-full text-left bg-surface-container-low hover:bg-amber-50/60 active:scale-[0.98] transition-all rounded-xl p-3 flex items-center justify-between gap-2.5 min-h-[58px] border-2 border-amber-300 shadow-sm cursor-pointer" id="option-16" type="button">
+<div class="flex items-center gap-2.5 min-w-0">
+<div class="w-9 h-9 rounded-lg bg-amber-500 text-white font-data-display-md text-[14px] font-bold flex items-center justify-center flex-shrink-0 shadow-sm">
+              16A
+            </div>
+<div class="min-w-0">
+<div class="flex items-center gap-1.5">
+<span class="font-body-md text-[14px] font-bold text-on-background">16A Single Pole</span>
+<span class="px-1.5 py-0.2 bg-secondary-container/50 text-on-secondary-container font-label-caps text-[9px] rounded">C-Curve</span>
+</div>
+<span class="font-body-sm text-[11px] text-on-surface-variant flex items-center gap-1 mt-0.5">
+<span class="material-symbols-outlined text-[13px] text-secondary">shelves</span> Shelf A2 (24 pcs)
+              </span>
+</div>
+</div>
+<div class="flex flex-col items-end flex-shrink-0">
+<span class="font-data-display-md text-[15px] text-on-surface font-bold">₹185.00</span>
+<span class="mt-0.5 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-label-caps text-[9px] font-bold flex items-center gap-0.5">
+<span class="material-symbols-outlined text-[11px]">mic</span> Say "Solah"
+            </span>
+</div>
+</button>
+<!-- Option B: 32 Amp -->
+<button class="w-full text-left bg-surface-container-low hover:bg-amber-50/60 active:scale-[0.98] transition-all rounded-xl p-3 flex items-center justify-between gap-2.5 min-h-[58px] border-2 border-amber-300 shadow-sm cursor-pointer" id="option-32" type="button">
+<div class="flex items-center gap-2.5 min-w-0">
+<div class="w-9 h-9 rounded-lg bg-amber-700 text-white font-data-display-md text-[14px] font-bold flex items-center justify-center flex-shrink-0 shadow-sm">
+              32A
+            </div>
+<div class="min-w-0">
+<div class="flex items-center gap-1.5">
+<span class="font-body-md text-[14px] font-bold text-on-background">32A Double Pole</span>
+<span class="px-1.5 py-0.2 bg-amber-100 text-amber-900 font-label-caps text-[9px] rounded">Heavy Load</span>
+</div>
+<span class="font-body-sm text-[11px] text-on-surface-variant flex items-center gap-1 mt-0.5">
+<span class="material-symbols-outlined text-[13px] text-secondary">shelves</span> Shelf A2 (11 pcs)
+              </span>
+</div>
+</div>
+<div class="flex flex-col items-end flex-shrink-0">
+<span class="font-data-display-md text-[15px] text-on-surface font-bold">₹220.00</span>
+<span class="mt-0.5 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-label-caps text-[9px] font-bold flex items-center gap-0.5">
+<span class="material-symbols-outlined text-[11px]">mic</span> Say "Battis"
+            </span>
+</div>
+</button>
+</div>
+<!-- Quick Dismiss & Manual Catalog Action -->
+<div class="flex items-center justify-between pt-1 text-on-surface-variant">
+<span class="font-label-caps text-[10px] flex items-center gap-1">
+<span class="material-symbols-outlined text-[13px]">tune</span> 10kA Breaking Cap.
+        </span>
+<button class="font-label-caps text-[10px] text-primary font-semibold hover:underline flex items-center gap-0.5" type="button">
+<span class="material-symbols-outlined text-[13px]">search</span> Manual Search Catalog
+        </button>
+</div>
+</section>
+</main>
+<!-- Pinned Voice Orb & Running Total Dock -->
+<div class="fixed bottom-16 left-0 right-0 max-w-[390px] mx-auto px-3 pb-2 z-40 pointer-events-none">
+<section class="pointer-events-auto bg-surface-container-lowest/95 backdrop-blur-md rounded-2xl p-3 shadow-2xl border border-surface-container-high/90 space-y-2.5">
+<!-- Quick Context Chips Row -->
+<div class="flex items-center justify-between gap-1.5">
+<div class="flex items-center gap-1.5 overflow-x-auto">
+<button class="px-2.5 py-1 rounded-full bg-amber-500/10 hover:bg-amber-500/20 text-amber-900 border border-amber-400 font-label-caps text-[10px] font-bold flex items-center gap-1 flex-shrink-0" type="button">
+<span class="material-symbols-outlined text-[13px]">add_circle</span> Add Spec Item
+          </button>
+<button class="px-2.5 py-1 rounded-full bg-secondary-container/40 hover:bg-secondary-container text-on-secondary-container border border-secondary/30 font-label-caps text-[10px] font-bold flex items-center gap-1 flex-shrink-0" type="button">
+<span class="material-symbols-outlined text-[13px]">straighten</span> Reel Cut
+          </button>
+</div>
+<div class="flex items-center gap-1 flex-shrink-0">
+<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+<span class="font-data-mono-sm text-[10px] text-emerald-800 font-semibold">Ready</span>
+</div>
+</div>
+<!-- Dock Content: Orb + Running Total + Checkout Action -->
+<div class="flex items-center justify-between gap-2 pt-0.5">
+<!-- Running Total -->
+<div class="flex flex-col min-w-0">
+<span class="font-label-caps text-[10px] uppercase text-on-surface-variant font-semibold tracking-wide">Running Total (1 Item)</span>
+<span class="font-data-display-lg text-[22px] font-bold text-primary leading-tight" id="running-total">₹675.00</span>
+</div>
+<div class="flex items-center gap-2">
+<!-- Voice Orb with warm amber/emerald glow -->
+<button aria-label="Hold to speak voice command" class="w-12 h-12 rounded-full bg-gradient-to-tr from-amber-500 via-primary to-emerald-500 text-white flex items-center justify-center shadow-lg shadow-amber-500/20 ring-4 ring-amber-400/20 active:scale-95 transition-all relative cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[24px]" style="font-variation-settings: 'FILL' 1;">mic</span>
+<span class="absolute -top-0.5 -right-0.5 w-3 h-3 bg-emerald-400 rounded-full ring-2 ring-white"></span>
+</button>
+<!-- Confirm Bill Action -->
+<button class="h-11 px-3.5 rounded-xl bg-primary text-on-primary font-headline-md text-[14px] font-bold flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer" type="button">
+<span>Confirm Bill</span>
+<span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+</button>
+</div>
+</div>
+</section>
+</div>
+<!-- Fixed Bottom Tab Nav -->
+<nav class="fixed bottom-0 max-w-[390px] w-full z-50 pb-safe bg-surface/90 backdrop-blur-xl border-t border-surface-container-high h-16 shadow-[0_-2px_10px_rgba(0,0,0,0.04)]" data-active-classes="text-primary font-bold">
+<div class="flex items-center justify-around h-full px-2">
+<!-- Tab 1: Checkout (active) -->
+<a aria-current="page" class="flex flex-col items-center justify-center min-w-[56px] py-1 text-primary font-bold transition-colors" data-path="checkout-pos" href="#">
+<div class="relative flex items-center justify-center">
+<span class="material-symbols-outlined text-[22px]" style="font-variation-settings: 'FILL' 1;">point_of_sale</span>
+</div>
+<span class="font-label-caps text-[10px] mt-0.5">Checkout</span>
+</a>
+<!-- Tab 2: Stock In -->
+<a class="flex flex-col items-center justify-center min-w-[56px] py-1 text-on-surface-variant hover:text-on-surface transition-colors" data-path="stock-in" href="#">
+<div class="relative flex items-center justify-center">
+<span class="material-symbols-outlined text-[22px]">qr_code_scanner</span>
+</div>
+<span class="font-label-caps text-[10px] mt-0.5">Stock In</span>
+</a>
+<!-- Tab 3: Radar -->
+<a class="flex flex-col items-center justify-center min-w-[56px] py-1 text-on-surface-variant hover:text-on-surface transition-colors" data-path="radar" href="#">
+<div class="relative flex items-center justify-center">
+<span class="material-symbols-outlined text-[22px]">notifications</span>
+<span class="absolute -top-1 -right-2 px-1 bg-error text-on-error font-data-mono-sm text-[9px] leading-tight rounded-full font-bold">4</span>
+</div>
+<span class="font-label-caps text-[10px] mt-0.5">Radar</span>
+</a>
+<!-- Tab 4: Ledger -->
+<a class="flex flex-col items-center justify-center min-w-[56px] py-1 text-on-surface-variant hover:text-on-surface transition-colors" data-path="ledger" href="#">
+<div class="relative flex items-center justify-center">
+<span class="material-symbols-outlined text-[22px]">receipt_long</span>
+</div>
+<span class="font-label-caps text-[10px] mt-0.5">Ledger</span>
+</a>
+</div>
+</nav>
+<script>
+    (function() {
+      const totalEl = document.getElementById('running-total');
+      const opt16 = document.getElementById('option-16');
+      const opt32 = document.getElementById('option-32');
+
+      const baseAmount = 675.00;
+
+      function selectOption(addedPrice, selectedEl, otherEl) {
+        const finalAmount = (baseAmount + addedPrice).toFixed(2);
+        if (totalEl) totalEl.textContent = `₹${finalAmount}`;
+        
+        selectedEl.classList.remove('bg-surface-container-low', 'border-amber-300');
+        selectedEl.classList.add('bg-amber-100', 'border-amber-600', 'ring-2', 'ring-amber-400');
+        
+        otherEl.classList.remove('bg-amber-100', 'border-amber-600', 'ring-2', 'ring-amber-400');
+        otherEl.classList.add('bg-surface-container-low', 'border-amber-300');
+      }
+
+      if (opt16 && opt32) {
+        opt16.addEventListener('click', function() {
+          selectOption(185.00, opt16, opt32);
+        });
+
+        opt32.addEventListener('click', function() {
+          selectOption(220.00, opt32, opt16);
+        });
+      }
+    })();
+  </script>
+</body></html>

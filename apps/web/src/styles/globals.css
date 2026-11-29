@@ -1,0 +1,31 @@
+@import "./tokens.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+body {
+  color: var(--color-text);
+  background-color: var(--color-background);
+  font-family: var(--font-base);
+  min-height: 100vh;
+}
+
+@media print {
+  body {
+    background: white !important;
+    color: black !important;
+  }
+  header, nav, [role="navigation"], [role="status"], .no-print, button {
+    display: none !important;
+  }
+  [data-testid="thermal-receipt-card"] {
+    box-shadow: none !important;
+    border: 1px solid #ddd !important;
+    width: 100% !important;
+    max-width: 72mm !important;
+    margin: 0 auto !important;
+    page-break-inside: avoid;
+  }
+}
+

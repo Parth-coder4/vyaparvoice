@@ -1,0 +1,58 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: vyaparvoice_api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - SQLITE_DB_PATH=/data/vyaparvoice.db
+      - HOST=0.0.0.0
+      - PORT=8000
+      - DEMO_REFERENCE_DATE=2026-11-23
+    env_file:
+      - .env.example
+    volumes:
+      - vyapar_sqlite_data:/data
+    networks:
+      - vyapar_internal_net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: vyaparvoice_web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - HOSTNAME=0.0.0.0
+      - API_INTERNAL_URL=http://api:8000/api/:path*
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - vyapar_internal_net
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  vyapar_sqlite_data:
+    name: vyapar_sqlite_data
+
+networks:
+  vyapar_internal_net:
+    driver: bridge
