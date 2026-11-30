@@ -344,10 +344,11 @@ export async function incrementLocalStock(
             nextBatches.push({
               batch_id: `BAT-LOC-${Date.now().toString(36)}`,
               batch_no: item.batch_no,
-              expiry_date: item.expiry_date,
+              expiry_date: item.expiry_date ?? "",
               qty_base: item.qty,
               mrp_paise: item.mrp_paise ?? sku.mrp_paise,
               returned_flag: false,
+              distributor_name: ""
             });
           }
         }
