@@ -85,21 +85,35 @@ def test_error_envelope_formatting():
 
 
 def test_e16_outbox_status_endpoint():
-    """Verify E16 GET /api/v1/sync/outbox/status returns valid OutboxStatusResponse."""
+    """Verify E16 GET /api/v1/sync/outbox/status returns valid store-scoped OutboxStatusResponse."""
+    import httpx
     with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
         temp_db_path = tf.name
 
     original_db = settings.SQLITE_DB_PATH
+    original_url = settings.SYNC_TARGET_URL
     settings.SQLITE_DB_PATH = temp_db_path
 
     async def _run():
-        # Initialize schema and seed an item in sync_outbox
+        # Initialize schema and seed a store, ledger_event, and sync_outbox row
         conn = await get_db_connection()
         await init_db_schema(conn)
         await conn.execute(
             """
-            INSERT INTO sync_outbox (event_id, status, attempts, updated_at)
-            VALUES ('evt_test_1', 'pending', 0, '2026-11-23T10:00:00Z');
+            INSERT OR IGNORE INTO stores (id, shop_name, city, created_at)
+            VALUES ('STORE-001', 'Test Store', 'Jaipur', '2026-11-23T10:00:00Z');
+            """
+        )
+        await conn.execute(
+            """
+            INSERT INTO ledger_events (event_id, event_type, store_id, payload_json, prev_hash, event_hash, hash_version, created_at)
+            VALUES ('evt_test_1', 'STOCK_IN_MANUAL', 'STORE-001', '{}', '0', 'abc', 2, '2026-11-23T10:00:00Z');
+            """
+        )
+        await conn.execute(
+            """
+            INSERT INTO sync_outbox (event_id, status, attempts, created_at, updated_at)
+            VALUES ('evt_test_1', 'pending', 0, '2026-11-23T10:00:00Z', '2026-11-23T10:00:00Z');
             """
         )
         await conn.commit()
@@ -107,15 +121,21 @@ def test_e16_outbox_status_endpoint():
 
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            # Query status
+            # Query status with sync disabled
+            settings.SYNC_TARGET_URL = None
             res = await client.get("/api/v1/sync/outbox/status")
             assert res.status_code == 200
             data = res.json()
             assert data["pending_count"] == 1
             assert data["synced_count"] == 0
             assert data["failed_count"] == 0
+            assert data["sync_enabled"] is False
 
-            # Process with outbox worker
+            # Process with outbox worker when SYNC_TARGET_URL is configured
+            settings.SYNC_TARGET_URL = "https://sync.example.com/events"
+            outbox_worker.set_transport(
+                httpx.MockTransport(lambda req: httpx.Response(200, json={"ok": True}))
+            )
             result = await outbox_worker.process_pending_outbox()
             assert result["processed"] == 1
 
@@ -126,11 +146,14 @@ def test_e16_outbox_status_endpoint():
             assert data_after["pending_count"] == 0
             assert data_after["synced_count"] == 1
             assert data_after["failed_count"] == 0
+            assert data_after["sync_enabled"] is True
             assert data_after["last_run_at"] is not None
 
     try:
         asyncio.run(_run())
     finally:
+        outbox_worker.set_transport(None)
+        settings.SYNC_TARGET_URL = original_url
         settings.SQLITE_DB_PATH = original_db
         if os.path.exists(temp_db_path):
             os.remove(temp_db_path)

@@ -99,11 +99,12 @@ def test_genesis_ledger_events_hash_chain(setup_seeded_test_db):
     assert len(events) >= 2, "Expected at least 2 seeded ledger events"
 
     # Verify hash of genesis event
+    from apps.api.app.services.ledger_service import compute_genesis_hash
     import hashlib
     for idx, evt in enumerate(events):
         seq_id, event_id, event_type, payload_json, prev_hash, event_hash, created_at = evt
         if idx == 0:
-            assert prev_hash == "0" * 64
+            assert prev_hash == compute_genesis_hash("STORE-001")
         else:
             assert prev_hash == events[idx - 1][5]
 

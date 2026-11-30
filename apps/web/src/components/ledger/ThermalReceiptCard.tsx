@@ -5,8 +5,9 @@ import { cn } from "@/lib/utils";
 import {
   printViaBluetooth,
   downloadReceiptSlipFallback,
-  DEFAULT_RAJU_SHARMA_RECEIPT,
+  type ReceiptPrintData,
 } from "@/lib/escposFormatter";
+import { DEMO_RAJU_SHARMA_RECEIPT, isDemoMode } from "@/lib/demoFixtures";
 
 export type ReceiptTrack = "gst_pakka" | "estimate";
 
@@ -24,6 +25,9 @@ export interface ThermalReceiptCardProps {
   storeName?: string;
   address?: string;
   gstin?: string;
+  fssaiNo?: string;
+  drugLicenseNo?: string;
+  bisId?: string;
   phone?: string;
   customerName?: string;
   items?: ReceiptItem[];
@@ -36,59 +40,63 @@ export interface ThermalReceiptCardProps {
   deviceKey?: string;
   createdAt?: string;
   initialTrack?: ReceiptTrack;
+  autoPrint?: boolean;
   onWhatsAppBill?: () => void;
   onBluetoothPrint?: () => void;
   className?: string;
 }
 
-const DEFAULT_ITEMS: ReceiptItem[] = [
-  {
-    name: "Nariyal Tel 20 wala",
-    batch: "NR-819",
-    hsn: "3305",
-    qty_display: "2 pkt",
-    amount_paise: 4000,
-  },
-  {
-    name: "Chini Loose (Sugar)",
-    hsn: "1701",
-    rate_note: "500g @ ₹48/kg",
-    qty_display: "0.5 kg",
-    amount_paise: 2400,
-  },
-  {
-    name: "Parle-G Glucose Biscuit 80g",
-    batch: "PG-44",
-    hsn: "1905",
-    rate_note: "MRP ₹10",
-    qty_display: "3 pkt",
-    amount_paise: 3000,
-  },
-];
-
 export function ThermalReceiptCard({
-  receiptId = "VV-2026-0892",
-  storeName = "SHREE GANESH RETAIL & MEDICAL",
-  address = "Station Road, MI Road Market, Jaipur, Rajasthan",
-  gstin = "08AALCG4910Q1ZS",
-  phone = "+91 94140 88219",
-  customerName = "Raju Sharma",
-  items = DEFAULT_ITEMS,
-  subtotalPaise = 9400, // ₹94.00
-  prevDuePaise = 24600, // ₹246.00
-  todayBillPaise = 9400, // ₹94.00
-  totalDuePaise = 34000, // ₹340.00
-  ledgerSeqId = 4812,
-  eventHash = "9f4a8b71d604b901fc87a22e8964d9f6738b52c08a9f3b1456a099e2c82e",
-  deviceKey = "EDL-POS-JAIPUR-04",
-  createdAt = "23 Nov 2026 10:14 AM",
-  initialTrack = "estimate",
+  receiptId: receiptIdProp,
+  storeName: storeNameProp,
+  address: addressProp,
+  gstin: gstinProp,
+  fssaiNo: fssaiNoProp,
+  drugLicenseNo: drugLicenseNoProp,
+  bisId: bisIdProp,
+  phone: phoneProp,
+  customerName: customerNameProp,
+  items: itemsProp,
+  subtotalPaise: subtotalPaiseProp,
+  prevDuePaise: prevDuePaiseProp,
+  todayBillPaise: todayBillPaiseProp,
+  totalDuePaise: totalDuePaiseProp,
+  ledgerSeqId: ledgerSeqIdProp,
+  eventHash: eventHashProp,
+  deviceKey: deviceKeyProp,
+  createdAt: createdAtProp,
+  initialTrack,
+  autoPrint = false,
   onWhatsAppBill,
   onBluetoothPrint,
   className,
 }: ThermalReceiptCardProps) {
-  const [track, setTrack] = React.useState<ReceiptTrack>(initialTrack);
+  const demo = isDemoMode() ? DEMO_RAJU_SHARMA_RECEIPT : null;
+
+  const receiptId = receiptIdProp ?? demo?.receiptId ?? "";
+  const storeName = storeNameProp ?? demo?.storeName ?? "";
+  const address = addressProp ?? demo?.address ?? "";
+  const gstin = gstinProp ?? demo?.gstin ?? "";
+  const fssaiNo = fssaiNoProp ?? demo?.fssaiNo ?? "";
+  const drugLicenseNo = drugLicenseNoProp ?? demo?.drugLicenseNo ?? "";
+  const bisId = bisIdProp ?? demo?.bisId ?? "";
+  const phone = phoneProp ?? demo?.phone ?? "";
+  const customerName = customerNameProp ?? demo?.customerName ?? "";
+  const items = itemsProp ?? demo?.items ?? [];
+  const subtotalPaise = subtotalPaiseProp ?? demo?.subtotalPaise ?? 0;
+  const prevDuePaise = prevDuePaiseProp ?? demo?.prevDuePaise ?? 0;
+  const todayBillPaise = todayBillPaiseProp ?? demo?.todayBillPaise ?? 0;
+  const totalDuePaise = totalDuePaiseProp ?? demo?.totalDuePaise ?? 0;
+  const ledgerSeqId = ledgerSeqIdProp ?? demo?.ledgerSeqId;
+  const eventHash = eventHashProp ?? demo?.eventHash ?? "";
+  const deviceKey = deviceKeyProp ?? demo?.deviceKey ?? "";
+  const createdAt = createdAtProp ?? demo?.createdAt ?? "";
+
+  const [track, setTrack] = React.useState<ReceiptTrack>(
+    initialTrack ?? demo?.track ?? "estimate"
+  );
   const [isPrinting, setIsPrinting] = React.useState(false);
+  const autoPrintedReceiptIdRef = React.useRef<string | null>(null);
 
   const isPakka = track === "gst_pakka";
 
@@ -100,12 +108,37 @@ export function ThermalReceiptCard({
   const gstPaise = isPakka ? Math.round(subtotalPaise * 0.05) : 0;
   const gstRs = (gstPaise / 100).toFixed(2);
 
+  const receiptPrintData: ReceiptPrintData = {
+    receiptId,
+    storeName,
+    address: address || undefined,
+    gstin: gstin || undefined,
+    fssaiNo: fssaiNo || undefined,
+    drugLicenseNo: drugLicenseNo || undefined,
+    bisId: bisId || undefined,
+    phone: phone || undefined,
+    customerName,
+    track,
+    items,
+    subtotalPaise,
+    gstPaise: isPakka ? gstPaise : undefined,
+    prevDuePaise,
+    todayBillPaise,
+    totalDuePaise,
+    ledgerSeqId,
+    eventHash,
+    deviceKey: deviceKey || undefined,
+    createdAt: createdAt || undefined,
+  };
+
   const handleWhatsApp = () => {
     onWhatsAppBill?.();
     const invoiceType = isPakka ? "Pakka GST Tax Invoice" : "Estimate Voucher";
     const msg =
-      `*${storeName}*\n${invoiceType} #${receiptId}\nCustomer: ${customerName}\nDate: ${createdAt}\n\n` +
-      `Today's Bill: Rs ${todayBillRs}\nPrevious Udhaar: Rs ${prevDueRs}\n*TOTAL DUE: Rs ${totalDueRs}*\n\n` +
+      `*${storeName || "VyaparVoice POS"}*\n${invoiceType} #${receiptId}\n` +
+      (customerName ? `Customer: ${customerName}\n` : "") +
+      (createdAt ? `Date: ${createdAt}\n` : "") +
+      `\nToday's Bill: Rs ${todayBillRs}\nPrevious Udhaar: Rs ${prevDueRs}\n*TOTAL DUE: Rs ${totalDueRs}*\n\n` +
       `Ledger Hash: ${eventHash.substring(0, 16)}...\nShukriya! Dobara Padhaarein.`;
     const waUrl = `https://wa.me/?text=${encodeURIComponent(msg)}`;
     if (typeof window !== "undefined") {
@@ -113,22 +146,181 @@ export function ThermalReceiptCard({
     }
   };
 
-  const handlePrint = async () => {
+  const escapeHtml = (val: string) =>
+    val
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  const printReceiptInIframe = React.useCallback(() => {
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+
+    const itemRows = items
+      .map((it) => {
+        const amt = (it.amount_paise / 100).toFixed(2);
+        const meta = [
+          it.hsn ? `HSN:${escapeHtml(it.hsn)}` : "",
+          it.batch ? `Batch:${escapeHtml(it.batch)}` : "",
+          it.rate_note ? escapeHtml(it.rate_note) : "",
+        ]
+          .filter(Boolean)
+          .join(" | ");
+        return `
+          <tr>
+            <td class="item-name">${escapeHtml(it.name)}${meta ? `<div class="item-meta">${meta}</div>` : ""}</td>
+            <td class="num">${escapeHtml(it.qty_display)}</td>
+            <td class="num">&#8377;${amt}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Bill #${escapeHtml(receiptId)}</title>
+  <style>
+    @page { size: 80mm auto; margin: 4mm; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 4mm;
+      width: 72mm;
+      font-family: "Courier New", Courier, monospace;
+      font-size: 11px;
+      line-height: 1.35;
+      color: #000;
+      background: #fff;
+    }
+    .center { text-align: center; }
+    .bold { font-weight: 700; }
+    .shop { font-size: 14px; font-weight: 700; text-transform: uppercase; margin-bottom: 2px; }
+    .meta { font-size: 10px; }
+    .dash { border-top: 1px dashed #000; margin: 6px 0; }
+    .row { display: flex; justify-content: space-between; gap: 6px; margin: 2px 0; }
+    .title-box { border: 1px solid #000; padding: 3px 4px; text-align: center; font-weight: 700; font-size: 10px; margin: 5px 0; }
+    table { width: 100%; border-collapse: collapse; margin: 4px 0; }
+    th { text-align: left; font-size: 10px; border-bottom: 1px dashed #000; padding-bottom: 3px; }
+    th.num, td.num { text-align: right; white-space: nowrap; vertical-align: top; }
+    td { padding: 3px 0; vertical-align: top; }
+    .item-name { padding-right: 4px; }
+    .item-meta { font-size: 9px; color: #333; }
+    .total-row { font-size: 13px; font-weight: 700; border-top: 1px solid #000; border-bottom: 1px solid #000; padding: 4px 0; margin: 4px 0; }
+    .audit { font-size: 9px; word-break: break-all; margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <div class="center">
+    <div class="shop">${escapeHtml(storeName || "VyaparVoice Retail POS")}</div>
+    ${address ? `<div class="meta">${escapeHtml(address)}</div>` : ""}
+    ${gstin ? `<div class="meta">GSTIN: ${escapeHtml(gstin)}</div>` : ""}
+    ${fssaiNo ? `<div class="meta">FSSAI: ${escapeHtml(fssaiNo)}</div>` : ""}
+    ${drugLicenseNo ? `<div class="meta">DL: ${escapeHtml(drugLicenseNo)}</div>` : ""}
+    ${phone ? `<div class="meta">Ph: ${escapeHtml(phone)}</div>` : ""}
+  </div>
+  <div class="dash"></div>
+  <div class="row"><span>Bill: #${escapeHtml(receiptId)}</span><span>${escapeHtml(createdAt ? createdAt.slice(0, 19).replace("T", " ") : "")}</span></div>
+  ${customerName ? `<div class="row"><span>Customer: ${escapeHtml(customerName)}</span><span></span></div>` : ""}
+  <div class="title-box">${isPakka ? "TAX INVOICE &bull; ORIGINAL FOR RECIPIENT" : "KACCHA ESTIMATE SLIP"}</div>
+  <table>
+    <thead>
+      <tr>
+        <th>ITEM</th>
+        <th class="num">QTY</th>
+        <th class="num">AMT</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${itemRows}
+    </tbody>
+  </table>
+  <div class="dash"></div>
+  <div class="row"><span>Subtotal (${items.length} items)</span><span>&#8377;${subtotalRs}</span></div>
+  ${isPakka ? `<div class="row"><span>GST (CGST 2.5% + SGST 2.5%)</span><span>&#8377;${gstRs}</span></div>` : ""}
+  <div class="row"><span>Prev Udhaar</span><span>&#8377;${prevDueRs}</span></div>
+  <div class="row bold"><span>Current Bill</span><span>&#8377;${todayBillRs}</span></div>
+  <div class="row total-row"><span>TOTAL DUE</span><span>&#8377;${totalDueRs}</span></div>
+  ${eventHash ? `<div class="audit"><div>AUDIT: SHA-256 ${ledgerSeqId !== undefined ? `(SQLITE #${ledgerSeqId})` : ""}</div><div>HEAD: ${escapeHtml(eventHash.slice(0, 16))}</div></div>` : ""}
+  <div class="dash"></div>
+  <div class="center meta">
+    <div class="bold">Shukriya! Dobara Padhaarein.</div>
+    <div>Powered by VyaparVoice Edge POS</div>
+  </div>
+</body>
+</html>`;
+
+    const existing = document.getElementById("vyaparvoice-print-frame");
+    if (existing) existing.remove();
+
+    const iframe = document.createElement("iframe");
+    iframe.id = "vyaparvoice-print-frame";
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc || !iframe.contentWindow) {
+      iframe.remove();
+      window.print();
+      return;
+    }
+
+    doc.open();
+    doc.write(html);
+    doc.close();
+
+    setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch {
+        // Ignore print dialog errors
+      }
+      setTimeout(() => {
+        iframe.remove();
+      }, 1500);
+    }, 100);
+  }, [
+    address,
+    createdAt,
+    customerName,
+    drugLicenseNo,
+    eventHash,
+    fssaiNo,
+    gstRs,
+    gstin,
+    isPakka,
+    items,
+    ledgerSeqId,
+    phone,
+    prevDueRs,
+    receiptId,
+    storeName,
+    subtotalRs,
+    todayBillRs,
+    totalDueRs,
+  ]);
+
+  const handlePrint = React.useCallback(async () => {
     setIsPrinting(true);
     try {
-      const res = await printViaBluetooth(DEFAULT_RAJU_SHARMA_RECEIPT, { fallbackToDownload: true });
-      if (typeof window !== "undefined" && typeof window.print === "function" && res.mode !== "bluetooth") {
-        setTimeout(() => {
-          try {
-            window.print();
-          } catch {
-            // Ignore print error
-          }
-        }, 150);
+      const res = await printViaBluetooth(receiptPrintData, { fallbackToDownload: false });
+      if (res.mode !== "bluetooth") {
+        printReceiptInIframe();
       }
     } catch {
       try {
-        downloadReceiptSlipFallback(DEFAULT_RAJU_SHARMA_RECEIPT, "txt");
+        if (typeof document !== "undefined") {
+          printReceiptInIframe();
+        } else {
+          downloadReceiptSlipFallback(receiptPrintData, "txt");
+        }
       } catch {
         // Ignore fallback errors
       }
@@ -136,7 +328,19 @@ export function ThermalReceiptCard({
       onBluetoothPrint?.();
       setIsPrinting(false);
     }
-  };
+  }, [receiptPrintData, onBluetoothPrint, printReceiptInIframe]);
+
+  React.useEffect(() => {
+    if (!autoPrint) return;
+    const printKey = receiptId || "__default__";
+    if (autoPrintedReceiptIdRef.current === printKey) return;
+    autoPrintedReceiptIdRef.current = printKey;
+
+    const timer = setTimeout(() => {
+      handlePrint();
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [autoPrint, receiptId, handlePrint]);
 
   return (
     <div
@@ -147,7 +351,7 @@ export function ThermalReceiptCard({
       data-testid="thermal-receipt-card"
     >
       {/* Top Banner: Real Digital GST Thermal Invoice Header */}
-      <div className="bg-primary/5 border-b border-dashed border-neutral-300 p-3 flex items-center justify-between">
+      <div className="no-print bg-primary/5 border-b border-dashed border-neutral-300 p-3 flex items-center justify-between">
         <div className="flex items-center gap-1.5">
           <svg
             className="w-4 h-4 text-primary"
@@ -229,24 +433,34 @@ export function ThermalReceiptCard({
               />
             </svg>
           </div>
-          <h2 className="text-base font-bold tracking-tight text-primary">
-            {storeName}
-          </h2>
-          <p className="text-xs text-neutral-600 leading-snug">
-            {address}
-          </p>
-          <div className="flex items-center justify-center gap-2 text-[11px] text-neutral-500 font-mono flex-wrap">
-            {isPakka && <span>{`GSTIN: ${gstin}`}</span>}
-            {isPakka && <span>•</span>}
-            <span>{`Ph: ${phone}`}</span>
-          </div>
+          {storeName && (
+            <h2 className="text-base font-bold tracking-tight text-primary">
+              {storeName}
+            </h2>
+          )}
+          {address && (
+            <p className="text-xs text-neutral-600 leading-snug">
+              {address}
+            </p>
+          )}
+          {(gstin || drugLicenseNo || fssaiNo || bisId || phone) && (
+            <div className="flex items-center justify-center gap-2 text-[11px] text-neutral-500 font-mono flex-wrap">
+              {isPakka && gstin && <span>{`GSTIN: ${gstin}`}</span>}
+              {drugLicenseNo && <span>{`DL: ${drugLicenseNo}`}</span>}
+              {fssaiNo && <span>{`FSSAI: ${fssaiNo}`}</span>}
+              {bisId && <span>{`BIS: ${bisId}`}</span>}
+              {phone && <span>{`Ph: ${phone}`}</span>}
+            </div>
+          )}
           <div className="pt-1 flex items-center justify-between text-xs text-neutral-600 font-mono">
-            <span>{`Bill: #${receiptId}`}</span>
-            <span>{createdAt}</span>
+            <span>{receiptId ? `Bill: #${receiptId}` : "Bill"}</span>
+            {createdAt && <span>{createdAt}</span>}
           </div>
-          <div className="text-left text-xs text-neutral-800 font-semibold pt-0.5">
-            Customer: <span className="text-primary font-bold">{customerName}</span> (Udhaar Account)
-          </div>
+          {customerName && (
+            <div className="text-left text-xs text-neutral-800 font-semibold pt-0.5">
+              Customer: <span className="text-primary font-bold">{customerName}</span> (Udhaar Account)
+            </div>
+          )}
         </div>
 
         {/* Track-Specific Header Notice */}
@@ -316,14 +530,13 @@ export function ThermalReceiptCard({
             <span className="font-bold text-primary">{`+ ₹${todayBillRs}`}</span>
           </div>
 
-          {/* Explicit reconciliation formula requirement: Prev Due Rs 246 + Today Rs 94 = Rs 340 Due */}
           <div className="pt-2 border-t border-neutral-300 flex justify-between items-baseline">
             <div>
               <span className="text-sm font-bold text-primary block">
                 TOTAL DUE (KHATA)
               </span>
               <span className="font-mono text-[11px] font-bold text-error block">
-                Prev Due Rs 246 + Today Rs 94 = Rs 340 Due
+                {`Prev Due ₹${prevDueRs} + Today ₹${todayBillRs} = ₹${totalDueRs} Due`}
               </span>
             </div>
             <span className="font-mono text-xl font-bold text-error">
@@ -352,9 +565,16 @@ export function ThermalReceiptCard({
               </svg>
               <span>SHA-256 Hash-Chained Audit</span>
             </div>
-            <span className="font-mono text-[10px] bg-white text-secondary px-1.5 py-0.5 rounded font-bold border border-secondary/20">
-              {`SQLITE #${ledgerSeqId}`}
-            </span>
+            {ledgerSeqId !== undefined && (
+              <span className="font-mono text-[10px] bg-white text-secondary px-1.5 py-0.5 rounded font-bold border border-secondary/20">
+                {`SQLITE #${ledgerSeqId}`}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between text-[10px] text-neutral-600 font-mono bg-white p-1 rounded border border-neutral-200">
+            <span className="font-bold text-neutral-500">HEAD HASH:</span>
+            <span className="font-bold text-primary tracking-wider">{eventHash ? eventHash.slice(0, 8) : "--------"}</span>
           </div>
 
           <div className="p-1.5 rounded bg-white text-neutral-600 font-mono text-[10px] break-all leading-tight border border-neutral-200">
@@ -363,7 +583,7 @@ export function ThermalReceiptCard({
           </div>
 
           <div className="flex items-center justify-between text-[10px] text-neutral-500 font-mono pt-0.5">
-            <span>{`Device Key: ${deviceKey}`}</span>
+            {deviceKey ? <span>{`Device Key: ${deviceKey}`}</span> : <span />}
             <span>Immutable Receipt Ledger</span>
           </div>
         </div>
@@ -371,12 +591,12 @@ export function ThermalReceiptCard({
         <div className="text-center py-1 text-neutral-500 text-xs">
           <p className="italic">&ldquo;Shukriya! Dobara Padhaarein.&rdquo;</p>
           <span className="font-mono text-[10px] text-neutral-400">
-            Powered by VyaparVoice Edge POS • Jaipur, Rajasthan
+            Powered by VyaparVoice Edge POS
           </span>
         </div>
 
         {/* NON-FLOATING RECEIPT FOOTER ACTION BUTTONS (>= 44px height) */}
-        <div className="grid grid-cols-2 gap-2 pt-1 border-t border-dashed border-neutral-300">
+        <div className="no-print grid grid-cols-2 gap-2 pt-1 border-t border-dashed border-neutral-300">
           <button
             type="button"
             id="send-whatsapp-btn"
@@ -429,7 +649,7 @@ export function ThermalReceiptCard({
       </div>
 
       {/* Pure SVG Real Thermal Paper Serrated Zig-Zag Cut Edge */}
-      <div className="w-full h-4 relative -mb-0.5 overflow-hidden" aria-hidden="true">
+      <div className="no-print w-full h-4 relative -mb-0.5 overflow-hidden" aria-hidden="true">
         <svg
           className="absolute bottom-0 left-0 w-full h-4 text-background fill-current"
           preserveAspectRatio="none"

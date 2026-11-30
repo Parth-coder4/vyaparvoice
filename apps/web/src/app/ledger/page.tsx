@@ -10,6 +10,14 @@ import { ThermalReceiptCard } from "@/components/ledger/ThermalReceiptCard";
 import { ExportPrintControls } from "@/components/ledger/ExportPrintControls";
 import { usePosStore } from "@/store/posStore";
 import { apiClient } from "@/lib/apiClient";
+import { triggerAutoSync } from "@/lib/syncQueue";
+import {
+  cacheCustomers,
+  getCachedCustomers,
+  saveLocalCustomer,
+  updateLocalCustomerBalance,
+  savePendingMutation,
+} from "@/lib/dexieDb";
 
 export default function UdhaarLedgerPage() {
   const [customers, setCustomers] = React.useState<KhataCustomerItem[]>(DEFAULT_KHATA_CUSTOMERS);
@@ -28,7 +36,20 @@ export default function UdhaarLedgerPage() {
     let isMounted = true;
 
     async function loadData() {
-      // 1. E13: Fetch customer khatas
+      // 1. Load cached customers from local Dexie first for instant offline readiness
+      try {
+        const cached = await getCachedCustomers();
+        if (isMounted && cached && cached.length > 0) {
+          setCustomers(cached as unknown as KhataCustomerItem[]);
+        } else {
+          // Initialize local Dexie with default seed customers so offline is never empty
+          await cacheCustomers(DEFAULT_KHATA_CUSTOMERS as any);
+        }
+      } catch {
+        // Dexie initialization fallback
+      }
+
+      // 2. E13: Fetch customer khatas from online database (authoritative)
       try {
         const custRes = await apiClient.get<{
           customers: KhataCustomerItem[];
@@ -36,12 +57,13 @@ export default function UdhaarLedgerPage() {
         }>("/api/v1/khata/customers");
         if (isMounted && custRes.data && custRes.data.customers && custRes.data.customers.length > 0) {
           setCustomers(custRes.data.customers);
+          await cacheCustomers(custRes.data.customers as any);
         }
       } catch {
-        // Offline fallback maintains default customers
+        // Offline fallback maintains cached customers
       }
 
-      // 2. E14: Fetch ledger events
+      // 3. E14: Fetch ledger events
       try {
         const evtRes = await apiClient.get<{
           events: LedgerEventItem[];
@@ -54,7 +76,7 @@ export default function UdhaarLedgerPage() {
         // Offline fallback
       }
 
-      // 3. E16: Fetch outbox status
+      // 4. E16: Fetch outbox status
       try {
         const outRes = await apiClient.get<OutboxStatus>("/api/v1/sync/outbox/status");
         if (isMounted && outRes.data) {
@@ -70,6 +92,116 @@ export default function UdhaarLedgerPage() {
       isMounted = false;
     };
   }, []);
+
+  const handleAddCustomer = async (newCust: { name: string; phone?: string; balance_paise?: number }) => {
+    const custId = `KHATA-CUST-${Date.now().toString().slice(-6)}`;
+    const custItem: KhataCustomerItem = {
+      customer_id: custId,
+      name: newCust.name,
+      phone: newCust.phone,
+      balance_paise: newCust.balance_paise || 0,
+      prev_due_paise: 0,
+      today_bill_paise: newCust.balance_paise || 0,
+      last_tx_at: new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
+      last_tx_note: "Account Created",
+      whatsapp_reminder_text: `Namaste ${newCust.name} ji, aapka VyaparVoice khata baaki Rs ${((newCust.balance_paise || 0) / 100).toFixed(2)} hai. Dhanyawad!`,
+    };
+
+    // 1. Immediately update offline Dexie & UI state
+    await saveLocalCustomer(custItem as any);
+    setCustomers((prev) => [custItem, ...prev.filter((c) => c.customer_id !== custId)]);
+
+    // 2. Hybrid sync: update online database as well
+    try {
+      const res = await apiClient.post<KhataCustomerItem>("/api/v1/khata/customers", {
+        name: newCust.name,
+        phone: newCust.phone,
+        balance_paise: newCust.balance_paise || 0,
+      });
+      if (res.data) {
+        const serverCust = res.data;
+        await saveLocalCustomer(serverCust as any);
+        setCustomers((prev) => [
+          serverCust,
+          ...prev.filter((c) => c.customer_id !== custId && c.customer_id !== serverCust.customer_id),
+        ]);
+      }
+      addToast({
+        type: "checkout",
+        title: "Customer Added",
+        message: `${newCust.name} added to online and offline database`,
+        duration: 3500,
+      });
+    } catch {
+      // Offline fallback: queue mutation for automated sync
+      await savePendingMutation({
+        type: "create_customer",
+        endpoint: "/api/v1/khata/customers",
+        payload: {
+          name: newCust.name,
+          phone: newCust.phone,
+          balance_paise: newCust.balance_paise || 0,
+        },
+      });
+      triggerAutoSync(300);
+      addToast({
+        type: "offline",
+        title: "Saved Offline",
+        message: `${newCust.name} saved offline. Will sync with server when online.`,
+        duration: 4000,
+      });
+    }
+  };
+
+  const handleAddTransaction = async (customerId: string, amountPaise: number, txType: "udhaar" | "jama") => {
+    const cust = customers.find((c) => c.customer_id === customerId);
+    if (!cust) return;
+
+    const absAmt = Math.abs(amountPaise);
+    const newBal = txType === "jama" ? Math.max(0, cust.balance_paise - absAmt) : cust.balance_paise + absAmt;
+    const nowNote = txType === "jama" ? `Payment Received: ₹${(absAmt / 100).toFixed(2)}` : `Udhaar Added: ₹${(absAmt / 100).toFixed(2)}`;
+    const nowStr = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+
+    // 1. Immediately update offline Dexie & UI state
+    await updateLocalCustomerBalance(customerId, newBal, nowNote);
+    setCustomers((prev) =>
+      prev.map((c) => (c.customer_id === customerId ? { ...c, balance_paise: newBal, last_tx_note: nowNote, last_tx_at: nowStr } : c))
+    );
+
+    // 2. Hybrid sync: update online database as well
+    try {
+      await apiClient.post<any>(`/api/v1/khata/customers/${customerId}/transaction`, {
+        amount_paise: absAmt,
+        tx_type: txType,
+        note: nowNote,
+      });
+      addToast({
+        type: "checkout",
+        title: txType === "jama" ? "Payment Recorded" : "Udhaar Recorded",
+        message: `${nowNote} for ${cust.name} synced to ledger`,
+        duration: 3500,
+      });
+    } catch {
+      // Offline fallback: queue mutation for automated sync
+      await savePendingMutation({
+        type: "customer_transaction",
+        endpoint: `/api/v1/khata/customers/${customerId}/transaction`,
+        payload: {
+          customer_id: customerId,
+          amount_paise: absAmt,
+          tx_type: txType,
+          note: nowNote,
+        },
+      });
+      triggerAutoSync(300);
+      addToast({
+        type: "offline",
+        title: "Transaction Saved Offline",
+        message: `${nowNote} saved offline. Will auto-sync when online.`,
+        duration: 4000,
+      });
+    }
+  };
 
   const handleReminderSent = (cust: KhataCustomerItem) => {
     const balRs = (cust.balance_paise / 100).toFixed(2);
@@ -124,11 +256,13 @@ export default function UdhaarLedgerPage() {
           </p>
         </div>
 
-        {/* Section 1: Customer Udhaar Khata List (SEARCH_FILTER, E13) */}
+        {/* Section 1: Customer Udhaar Khata List (SEARCH_FILTER, E13, Hybrid Sync) */}
         <section aria-label="Customer Udhaar Khatas">
           <KhataList
             customers={customers}
             onSendReminder={handleReminderSent}
+            onAddCustomer={handleAddCustomer}
+            onAddTransaction={handleAddTransaction}
           />
         </section>
 

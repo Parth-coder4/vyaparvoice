@@ -2,6 +2,10 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import * as React from "react";
 import ReactDOMServer from "react-dom/server";
 
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_DEMO_MODE = "true";
+});
+
 // Mock next/navigation for headless Node test environment
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -406,7 +410,7 @@ describe("FEAT-5: Inventory Radar, Udhaar Khata, and Cryptographic Hash Receipt"
       expect(html).toContain("₹340.00");
 
       // Explicit formula check
-      expect(html).toContain("Prev Due Rs 246 + Today Rs 94 = Rs 340 Due");
+      expect(html).toContain("Prev Due ₹246.00 + Today ₹94.00 = ₹340.00 Due");
     });
 
     it("supports Dual-Track toggle between Pakka GST Invoice and Estimate Slip", () => {
@@ -470,7 +474,7 @@ describe("FEAT-5: Inventory Radar, Udhaar Khata, and Cryptographic Hash Receipt"
       expect(html).toContain("Thermal Voucher Output");
 
       // Raju Sharma reconciled balance
-      expect(html).toContain("Prev Due Rs 246 + Today Rs 94 = Rs 340 Due");
+      expect(html).toContain("Prev Due ₹246.00 + Today ₹94.00 = ₹340.00 Due");
       expect(html).toContain("₹340.00");
 
       // Bottom nav on Tab 4

@@ -3,9 +3,12 @@
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuthStore } from "@/store/authStore";
+import { usePosStore } from "@/store/posStore";
 import { ToastHost } from "@/components/ui/ToastHost";
 import { apiClient } from "@/lib/apiClient";
 import { cacheSkus, type SkuItem } from "@/lib/dexieDb";
+import { initSyncListeners } from "@/lib/syncQueue";
+import { isDemoMode } from "@/lib/demoFixtures";
 
 export interface AppShellProps {
   children: React.ReactNode;
@@ -38,40 +41,52 @@ export function AppShell({ children }: AppShellProps) {
     }
   }, [pathname, isAuthenticated, token, mounted, router]);
 
-  // 2. Dexie Catalog Sync on Boot (E5 /api/v1/catalog/skus)
-  React.useEffect(() => {
-    let active = true;
+  // 2. Dexie Catalog Sync on Boot (E5 /api/v1/catalog/skus) & Offline Sync Listeners (Fix 18)
+  const syncCatalog = React.useCallback(async () => {
+    try {
+      const currentToken = useAuthStore.getState().token;
+      const response = await apiClient.get<{ items: SkuItem[] }>("/api/v1/catalog/skus", {
+        token: currentToken || undefined,
+      });
 
-    async function syncCatalogOnBoot() {
-      try {
-        const currentToken = useAuthStore.getState().token;
-        const response = await apiClient.get<{ items: SkuItem[] }>("/api/v1/catalog/skus", {
-          token: currentToken || undefined,
-        });
-
-        if (active && response.data?.items && response.data.items.length > 0) {
-          try {
-            await cacheSkus(response.data.items);
-          } catch (cacheErr) {
-            // Dexie might be unavailable in simulated test runners
-            console.debug("Dexie cache error on boot:", cacheErr);
-          }
+      if (response.data?.items && response.data.items.length > 0) {
+        try {
+          await cacheSkus(response.data.items);
+        } catch (cacheErr) {
+          console.debug("Dexie cache error on boot:", cacheErr);
         }
-      } catch (err) {
-        // Offline-first graceful fallback: preserve local Dexie cache if network is down
-        console.debug("Boot catalog sync offline fallback:", err);
       }
+    } catch (err) {
+      console.debug("Boot catalog sync offline fallback:", err);
     }
+  }, []);
 
-    syncCatalogOnBoot();
+  React.useEffect(() => {
+    syncCatalog();
+    usePosStore.getState().refreshPendingCount().catch(() => {});
+
+    const cleanupSync = initSyncListeners({
+      onCatalogInvalidate: syncCatalog,
+    });
 
     return () => {
-      active = false;
+      cleanupSync();
     };
-  }, []);
+  }, [syncCatalog]);
+
+  const showDemoBanner = isDemoMode();
 
   return (
     <>
+      {showDemoBanner && (
+        <div
+          role="status"
+          data-testid="demo-mode-banner"
+          className="w-full bg-amber-400 text-slate-950 text-center font-mono text-xs font-bold py-1 px-3 tracking-wider uppercase z-50"
+        >
+          DEMO MODE ACTIVE — Sample Fixtures Loaded
+        </div>
+      )}
       <main className="min-h-screen flex flex-col">{children}</main>
       <ToastHost />
     </>

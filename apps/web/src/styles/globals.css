@@ -12,20 +12,89 @@ body {
 }
 
 @media print {
-  body {
-    background: white !important;
-    color: black !important;
+  @page {
+    size: 80mm auto;
+    margin: 4mm;
   }
-  header, nav, [role="navigation"], [role="status"], .no-print, button {
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  header,
+  nav,
+  aside,
+  [role="navigation"],
+  [role="status"],
+  .no-print,
+  button {
     display: none !important;
   }
-  [data-testid="thermal-receipt-card"] {
-    box-shadow: none !important;
-    border: 1px solid #ddd !important;
+
+  /* When printing from the Checkout Receipt Modal, hide the underlying POS <main> */
+  body:has([role="dialog"] [data-testid="thermal-receipt-card"]) main {
+    display: none !important;
+  }
+
+  /* Unclip Modal containers so the full receipt prints without scroll/height truncation */
+  [role="dialog"],
+  [role="dialog"] > div {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    max-height: none !important;
+    max-width: none !important;
+    height: auto !important;
     width: 100% !important;
-    max-width: 72mm !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    transform: none !important;
+    animation: none !important;
+    backdrop-filter: none !important;
+  }
+
+  /* Hide the modal title ("Receipt Confirmed") & close button */
+  [role="dialog"] > div > div:first-child:not([data-testid="thermal-receipt-card"]) {
+    display: none !important;
+  }
+
+  [data-testid="thermal-receipt-card"],
+  [data-testid="thermal-receipt-card"] * {
+    color: #000000 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+
+  [data-testid="thermal-receipt-card"] {
+    position: relative !important;
+    width: 76mm !important;
+    max-width: 100% !important;
     margin: 0 auto !important;
+    padding: 2mm 3mm !important;
+    background: #ffffff !important;
+    border: none !important;
+    border-radius: 0 !important;
+    font-family: "JetBrains Mono", "Courier New", monospace !important;
+    font-size: 11px !important;
+    line-height: 1.35 !important;
     page-break-inside: avoid;
+  }
+
+  [data-testid="thermal-receipt-card"] .no-print,
+  [data-testid="thermal-receipt-card"] button {
+    display: none !important;
   }
 }
 

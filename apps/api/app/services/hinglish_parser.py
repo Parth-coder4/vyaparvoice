@@ -31,7 +31,11 @@ from apps.api.app.mocks.voice_ocr_stubs import (
     VoiceParseResponse,
 )
 from apps.api.app.services.catalog_service import SkuItem
-from apps.api.app.services.phonetic_matcher import PhoneticMatcher, CANONICAL_SKUS
+from apps.api.app.services.phonetic_matcher import (
+    PhoneticMatcher,
+    CANONICAL_SKUS,
+    transliterate_devanagari_to_latin,
+)
 
 
 class HinglishParser:
@@ -82,7 +86,33 @@ class HinglishParser:
         "chaalis": 40.0,
         "pachaas": 50.0,
         "pachas": 50.0,
+        "saath": 60.0,
+        "sattar": 70.0,
+        "pachattar": 75.0,
+        "assi": 80.0,
+        "nabbe": 90.0,
         "sau": 100.0,
+        "hazaar": 1000.0,
+        "hazar": 1000.0,
+        # English number words for Hinglish/English voice commands
+        "one": 1.0,
+        "two": 2.0,
+        "three": 3.0,
+        "four": 4.0,
+        "five": 5.0,
+        "six": 6.0,
+        "seven": 7.0,
+        "eight": 8.0,
+        "nine": 9.0,
+        "ten": 10.0,
+        "eleven": 11.0,
+        "twelve": 12.0,
+        "fifteen": 15.0,
+        "twenty": 20.0,
+        "thirty": 30.0,
+        "forty": 40.0,
+        "fifty": 50.0,
+        "hundred": 100.0,
     }
 
     INDIAN_FRACTIONS = {
@@ -119,9 +149,14 @@ class HinglishParser:
         (r"\b(?:piece|pcs|nag)\b", "pcs"),
     ]
 
-    def __init__(self, catalog: Optional[List[SkuItem]] = None):
-        self.catalog = catalog or CANONICAL_SKUS
-        self.matcher = PhoneticMatcher(self.catalog)
+    def __init__(self, catalog: Optional[List[SkuItem]] = None, allow_empty: bool = False):
+        if catalog is None:
+            self.catalog = CANONICAL_SKUS
+        elif len(catalog) == 0 and not allow_empty:
+            self.catalog = CANONICAL_SKUS
+        else:
+            self.catalog = catalog
+        self.matcher = PhoneticMatcher(self.catalog, allow_empty=allow_empty)
 
     def _resolve_number(self, token: str) -> Optional[float]:
         """Convert digit string or Hindi number word to float."""
@@ -157,8 +192,12 @@ class HinglishParser:
             "nariyal", "har", "sab", "item", "saman", "wala", "wali"
         }
 
-        # 1. Customer Khata: "Raju ke khate mein" / "Raju Sharma ke khate mein"
-        khata_match = re.search(r"\b([A-Za-z]+(?:\s+[A-Za-z]+)?)\s+ke\s+khate\s+mein\b", cleaned, re.IGNORECASE)
+        # 1. Customer Khata: "Raju ke khate mein", "Raju ke naam likh do", "Raju ka khata"
+        khata_match = re.search(
+            r"\b([A-Za-z]+(?:\s+[A-Za-z]+)?)\s+(?:ke\s+khate\s+mein?|ka\s+khata|ke\s+naam(?:\s+likh\s+do)?|ke\s+account\s+mein?)\b",
+            cleaned,
+            re.IGNORECASE,
+        )
         if khata_match:
             raw_tokens = khata_match.group(1).strip().split()
             valid_name_tokens = [w for w in raw_tokens if w.lower() not in NON_NAME_WORDS]
@@ -173,12 +212,10 @@ class HinglishParser:
             kept_prefix = " ".join([w for w in raw_tokens if w.lower() in NON_NAME_WORDS])
             cleaned = cleaned[: khata_match.start()] + " " + kept_prefix + " " + cleaned[khata_match.end() :]
 
-        # 2. Standalone udhaar
-        if not payment_mode and re.search(r"\b(?:udhaar|baki|khata|khatabook)\b", cleaned, re.IGNORECASE):
+        # 2. Standalone udhaar (never invent a customer name)
+        if not payment_mode and re.search(r"\b(?:udhaar|udhar|baki|baaki|khata|khatabook)\b", cleaned, re.IGNORECASE):
             payment_mode = "udhaar"
-            if not customer_name:
-                customer_name = "Raju Sharma"
-            cleaned = re.sub(r"\b(?:udhaar|baki|khata|khatabook)\b", " ", cleaned, flags=re.IGNORECASE)
+            cleaned = re.sub(r"\b(?:udhaar|udhar|baki|baaki|khata|khatabook)\b", " ", cleaned, flags=re.IGNORECASE)
 
         # 3. UPI / Online payment
         if not payment_mode and re.search(r"\b(?:upi|gpay|google\s*pay|phonepe|paytm|qr\s*code|online)\b", cleaned, re.IGNORECASE):
@@ -208,9 +245,20 @@ class HinglishParser:
         """
         s = segment.lower().strip()
 
+        unit_group = r"(peti|kg|kilo|g|strip|tab|goli|patta|meter|m|pkt|packet|pcs|litre|l)"
+        unit_map = {
+            "kilo": "kg",
+            "goli": "tab",
+            "patta": "strip",
+            "meter": "m",
+            "packet": "pkt",
+            "litre": "L",
+            "l": "L",
+        }
+
         # Pattern 1: "nahi <old_num> nahi <new_num>" (e.g. "nahi 2 nahi 3" or "nahi do nahi teen")
         p_nahi_nahi = re.search(
-            rf"\b(?:nahi|not)\s+({self.NUM_REGEX})\s*(?:nahi|not|balki|par|lekin)?\s*({self.NUM_REGEX})(?:\s*(peti|kg|g|strip|tab|meter|m|pkt|pcs))?",
+            rf"\b(?:nahi|not)\s+({self.NUM_REGEX})\s*(?:nahi|not|balki|par|lekin)?\s*({self.NUM_REGEX})(?:\s*{unit_group})?",
             s,
         )
         if p_nahi_nahi:
@@ -218,13 +266,14 @@ class HinglishParser:
             new_num = self._resolve_number(raw_new)
             if new_num is not None:
                 raw_unit = p_nahi_nahi.group(3)
-                stock_unit = raw_unit if raw_unit in ["peti", "strip", "tab", "m", "kg", "g", "coil", "pkt", "pcs"] else None
+                mapped = unit_map.get(raw_unit, raw_unit) if raw_unit else None
+                stock_unit = mapped if mapped in ["peti", "strip", "tab", "m", "kg", "g", "coil", "pkt", "pcs", "L"] else None
                 cleaned = s[: p_nahi_nahi.start()] + " " + s[p_nahi_nahi.end() :]
                 return re.sub(r"\s+", " ", cleaned).strip(), new_num, stock_unit
 
         # Pattern 2: "<old_num> <unit> nahi <new_num> <unit> karo" (e.g. "10 peti nahi 8 peti karo", "2 nahi 3")
         p_num_nahi_num = re.search(
-            rf"\b({self.NUM_REGEX})\s*(peti|kg|g|strip|tab|meter|m|pkt|pcs)?\s*(?:nahi|not|mat)\s*,?\s*({self.NUM_REGEX})\s*(peti|kg|g|strip|tab|meter|m|pkt|pcs)?(?:\s*karo)?",
+            rf"\b({self.NUM_REGEX})\s*{unit_group}?\s*(?:nahi|not|mat)\s*,?\s*({self.NUM_REGEX})\s*{unit_group}?(?:\s*karo)?",
             s,
         )
         if p_num_nahi_num:
@@ -232,7 +281,8 @@ class HinglishParser:
             new_num = self._resolve_number(raw_new)
             if new_num is not None:
                 new_unit = p_num_nahi_num.group(4) or p_num_nahi_num.group(2)
-                stock_unit = new_unit if new_unit in ["peti", "strip", "tab", "m", "kg", "g", "coil", "pkt", "pcs"] else None
+                mapped = unit_map.get(new_unit, new_unit) if new_unit else None
+                stock_unit = mapped if mapped in ["peti", "strip", "tab", "m", "kg", "g", "coil", "pkt", "pcs", "L"] else None
                 cleaned = s[: p_num_nahi_num.start()] + " " + s[p_num_nahi_num.end() :]
                 return re.sub(r"\s+", " ", cleaned).strip(), new_num, stock_unit
 
@@ -249,40 +299,51 @@ class HinglishParser:
         target_price_paise: Optional[int] = None
         qty: float = 1.0
         unit: StockUnit = default_unit
-        price_num_word: Optional[str] = None
+        has_fraction = False
 
-        # Check colloquial price points: "20 wala", "10 wala", "14 rupaye wala", "14 wala"
+        # Check colloquial price points: "20 wala", "10 ka", "14 rupaye wala"
         price_match = re.search(
-            r"\b(\d+|ek|do|paanch|das|pandrah|bees|pachees|pachaas)\s*(?:rupaye|rs)?\s*(?:wala|wali|wale|pack)\b",
+            r"\b(\d+|ek|do|paanch|das|pandrah|bees|pachees|pachaas)\s*(?:rupaye|rupay|rs)?\s*(?:wala|wali|wale|ka|ki|ke|pack)\b",
             s,
         )
         if price_match:
-            price_num_word = price_match.group(1)
-            num_val = self._resolve_number(price_num_word)
+            num_val = self._resolve_number(price_match.group(1))
             if num_val is not None:
                 target_price_paise = int(num_val * 100)
-            # Default qty for price point pack is 1 pkt
             qty = 1.0
             unit = "pkt"
+            # Remove matched price phrase so it doesn't collide with explicit item quantities (e.g. "2 packet 20 wala")
+            s = (s[: price_match.start()] + " " + s[price_match.end() :]).strip()
 
-        # Check Indian fractions at start or mid: "paav", "aadha kilo", "dedh", "dhai"
-        for frac_word, frac_val in self.INDIAN_FRACTIONS.items():
-            pattern = rf"\b{frac_word}\b"
-            if re.search(pattern, s):
-                qty = frac_val
-                # If "paav" or "aadha", Kirana default unit is kg (loose commodities)
-                if frac_word in ["paav", "pao", "pow"]:
-                    unit = "kg"
-                elif frac_word in ["aadha", "adha", "half"]:
-                    unit = "kg"
-                elif frac_word in ["dedh", "dhai"]:
-                    unit = "kg"
-                # Strip fraction word from query so product name can be matched cleanly
-                s = re.sub(pattern, " ", s)
-                break
+        # Check compound Indian fractions first: "paune do" (1.75), "sawa do" (2.25), "sadhe teen" (3.5)
+        comp_frac = re.search(r"\b(paun|paune|sawa|sawaa|sadhe|saadhe)\s+(\d+|ek|do|teen|chaar|paanch|chhe|saat|aath|nau|das)\b", s)
+        if comp_frac:
+            prefix = comp_frac.group(1)
+            base_num = self._resolve_number(comp_frac.group(2))
+            if base_num is not None:
+                if prefix in ("paun", "paune"):
+                    qty = max(0.25, base_num - 0.25)
+                elif prefix in ("sawa", "sawaa"):
+                    qty = base_num + 0.25
+                else:
+                    qty = base_num + 0.5
+                unit = "kg"
+                has_fraction = True
+                s = (s[: comp_frac.start()] + " " + s[comp_frac.end() :]).strip()
 
-        # Separate attached units like '15m' -> '15 m', but NOT '2.5mm' or '1.5mm'
-        s = re.sub(r'(?<!\d\.)(\b\d+)(m|meter|metre)\b', r'\1 \2', s, flags=re.IGNORECASE)
+        # Check single Indian fractions: "paav", "aadha kilo", "dedh", "dhai", "paune", "sawa"
+        if not has_fraction:
+            for frac_word, frac_val in self.INDIAN_FRACTIONS.items():
+                pattern = rf"\b{frac_word}\b"
+                if re.search(pattern, s):
+                    qty = frac_val
+                    unit = "kg"
+                    has_fraction = True
+                    s = re.sub(pattern, " ", s)
+                    break
+
+        # Separate attached units like '15m', '5kg', '500g', '2L', '100ml', '4tabs' (excluding specs like 2.5mm, 650mg, 16a, 9w, 80g, 70g)
+        s = re.sub(r'(?<!\d\.)(\b\d+(?:\.\d+)?)(m|meter|metre|kg|kilo|ml|l|litre|liter|tab|tabs|pkt|pcs)\b', r'\1 \2', s, flags=re.IGNORECASE)
 
         # Check explicit units
         detected_unit: Optional[StockUnit] = None
@@ -297,41 +358,86 @@ class HinglishParser:
             unit = detected_unit
 
         # Check explicit numbers (digits or Hindi words)
-        # Look for numbers not part of product names like 650, 625, 250, 500, 2.5
         words = s.split()
         extracted_qty: Optional[float] = None
         rem_words = []
 
         for w in words:
-            # Skip model/salt numbers like 650, 625, 500, 250, 40, 9w, 16a, 32a, 1200mm, 2.5mm
-            if re.match(r"^(650|625|500|250|40|9w|16a|32a|1200mm|2\.5mm|1\.5mm)$", w):
+            # Skip model/salt numbers like 650, 625, 500, 250, 40, 9w, 16a, 32a, 1200mm, 2.5mm, 80g, 70g
+            if re.match(r"^(650|625|500|250|40|9w|16a|32a|6a|1200mm|2\.5mm|1\.5mm|80g|70g|10mg)$", w):
                 rem_words.append(w)
                 continue
 
-            # If this number was the price point number (e.g. '20' in '20 wala'), ignore it as quantity!
-            if price_num_word and w == price_num_word:
-                rem_words.append(w)
-                continue
-
-            # Check if this word is a quantity
             resolved = self._resolve_number(w)
-            if resolved is not None and extracted_qty is None:
+            if resolved is not None and extracted_qty is None and not has_fraction:
                 extracted_qty = resolved
             else:
                 rem_words.append(w)
 
-        if extracted_qty is not None:
+        if extracted_qty is not None and not has_fraction:
             qty = extracted_qty
 
-        # Clean speech filler verbs like "kaat do", "de do", "karo", "bhejo", "chahiye", "ek"
+        # Clean speech filler verbs like "kaat do", "de do", "karo", "bhejo", "chahiye", "add", "give"
         cleaned_words = []
         for w in rem_words:
-            if w in ["kaat", "do", "karo", "de", "bhejo", "chahiye", "aur", "and", "ki", "ka", "ke"]:
+            if w in [
+                "kaat", "do", "karo", "de", "bhejo", "chahiye", "aur", "and",
+                "ki", "ka", "ke", "add", "give", "me", "please", "put", "get",
+                "want", "need", "dal", "daal",
+            ]:
                 continue
             cleaned_words.append(w)
 
         cleaned_text = " ".join(cleaned_words).strip()
         return cleaned_text, qty, unit, target_price_paise
+
+    def _split_segments(self, cleaned_text: str) -> List[str]:
+        """
+        Split transcript into item segments by ',', ';', 'and', or 'aur'.
+        Preserves '<qty> [<unit>] aur <item>' (e.g. 'do aur chini') as a single increment segment.
+        """
+        unit_words = {
+            "peti", "petiyan", "petee", "box", "carton",
+            "patta", "patte", "strip", "strips",
+            "goli", "goliyan", "goliya", "tab", "tabs", "tablet", "tablets",
+            "meter", "metre", "m", "coil", "coils",
+            "kilo", "kg", "kilos", "kilogram", "gram", "gm", "grams", "g",
+            "liter", "litre", "l", "liters", "ml",
+            "packet", "pkt", "pkts", "packets", "pouch", "pouches",
+            "bottle", "bottles", "shishi", "piece", "pcs", "nag",
+        }
+        filler_words = {"ek", "aur", "and", "or", "bhi"}
+
+        primary_parts = re.split(r"[,;]|\s+\b(?:and|tatha|fir|phir)\b\s+", cleaned_text, flags=re.IGNORECASE)
+        segments: List[str] = []
+
+        for part in primary_parts:
+            part = part.strip()
+            if not part:
+                continue
+            aur_parts = re.split(r"\s+\baur\b\s+", part)
+            current = aur_parts[0].strip()
+            for nxt in aur_parts[1:]:
+                nxt = nxt.strip()
+                if not nxt:
+                    continue
+                lhs_tokens = [t.lower() for t in current.split() if t.strip()]
+                has_product_token = any(
+                    self._resolve_number(t) is None
+                    and t not in unit_words
+                    and t not in filler_words
+                    for t in lhs_tokens
+                )
+                if has_product_token:
+                    if current:
+                        segments.append(current)
+                    current = nxt
+                else:
+                    current = f"{current} aur {nxt}".strip()
+            if current:
+                segments.append(current)
+
+        return segments
 
     def parse_command(
         self,
@@ -345,14 +451,19 @@ class HinglishParser:
         Guaranteed < 150ms latency (typically 1-5ms offline).
         """
         t0 = time.perf_counter()
-        raw_transcript = transcript.strip()
+        raw_transcript = transliterate_devanagari_to_latin(transcript.strip())
+        cart_sku_ids = {
+            str(item.get("sku_id", ""))
+            for item in (cart_snapshot or [])
+            if isinstance(item, dict) and item.get("sku_id")
+        }
 
         # Step 1: Extract Payment and Khata tags
         cleaned_text, payment_mode, customer_name = self._extract_payment_and_khata(raw_transcript)
 
         # Step 2: Check for global Undo / Void
         lower_transcript = raw_transcript.lower().strip()
-        if lower_transcript in ["undo", "wapas lo", "galat ho gaya"]:
+        if lower_transcript in ["undo", "undo karo", "wapas", "wapas lo", "wapas karo", "galat ho gaya"]:
             latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
             return VoiceParseResponse(
                 normalized_transcript=raw_transcript,
@@ -361,6 +472,7 @@ class HinglishParser:
                 deltas=[
                     VoiceLineDelta(
                         action="undo",
+                        mode="set",
                         sku_id="",
                         sku_name="Cart Action Undo",
                         qty_input=0.0,
@@ -379,6 +491,13 @@ class HinglishParser:
 
         if lower_transcript in ["hata do", "hatao", "nikal do"]:
             latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+            last_sku_id = ""
+            last_sku_name = "Last Item Removed"
+            if cart_snapshot:
+                last_item = cart_snapshot[-1]
+                if isinstance(last_item, dict):
+                    last_sku_id = str(last_item.get("sku_id", ""))
+                    last_sku_name = str(last_item.get("sku_name", last_sku_name))
             return VoiceParseResponse(
                 normalized_transcript=raw_transcript,
                 latency_ms=latency_ms,
@@ -386,8 +505,9 @@ class HinglishParser:
                 deltas=[
                     VoiceLineDelta(
                         action="remove",
-                        sku_id="",
-                        sku_name="Last Item Removed",
+                        mode="set",
+                        sku_id=last_sku_id,
+                        sku_name=last_sku_name,
                         qty_input=0.0,
                         unit_input="pkt",
                         qty_base=0.0,
@@ -402,15 +522,13 @@ class HinglishParser:
                 tts_reply_hi="Aakhri item hata diya gaya hai.",
             )
 
-        # Step 3: Segment transcript into items (split by 'aur', 'and', ',', ';')
-        # Preserve numbers with decimals like 2.5mm
-        split_pattern = r"[,;]|\s+\baur\b\s+|\s+\band\b\s+"
-        raw_segments = re.split(split_pattern, cleaned_text)
-        segments = [s.strip() for s in raw_segments if s.strip()]
+        # Step 3: Segment transcript into items (preserving 'do aur chini' etc.)
+        segments = self._split_segments(cleaned_text)
 
         deltas: List[VoiceLineDelta] = []
         clarification: Optional[VoiceClarification] = None
         salt_substitute: Optional[SaltSubstituteOption] = None
+        inventory_errors: List[str] = []
 
         for seg in segments:
             # Check for item-specific removal: "maggi hata do"
@@ -418,10 +536,11 @@ class HinglishParser:
             if is_removal:
                 seg_clean = re.sub(r"\b(?:hata\s*do|hatao|nikal\s*do|cancel\s*karo)\b", " ", seg, flags=re.IGNORECASE).strip()
                 cand, _ = self.matcher.match_sku(seg_clean, mode=mode)
-                if cand and cand.sku:
+                if cand and cand.sku and cand.score >= 0.85:
                     deltas.append(
                         VoiceLineDelta(
                             action="remove",
+                            mode="set",
                             sku_id=cand.sku_id,
                             sku_name=cand.sku_name,
                             qty_input=1.0,
@@ -446,12 +565,23 @@ class HinglishParser:
             if corrected_unit is not None:
                 unit = corrected_unit
 
-            # Phonetic match SKU
+            # Phonetic match SKU in active mode first, then cross-mode fallback if no confident match
             candidate, clar = self.matcher.match_sku(
                 product_query,
                 mode=mode,
                 target_mrp_paise=target_price_paise,
             )
+
+            if mode and (not clar) and (not candidate or candidate.score < 0.85):
+                cross_cand, cross_clar = self.matcher.match_sku(
+                    product_query,
+                    mode=None,
+                    target_mrp_paise=target_price_paise,
+                )
+                if cross_clar:
+                    candidate, clar = cross_cand, cross_clar
+                elif cross_cand and cross_cand.score >= 0.85:
+                    candidate = cross_cand
 
             # Ambiguity 2PC Clarification (e.g. Havells MCB 16A vs 32A)
             if clar:
@@ -460,6 +590,12 @@ class HinglishParser:
                 continue
 
             if not candidate or not candidate.sku:
+                if product_query or seg:
+                    inventory_errors.append(f"'{product_query or seg}' aapki inventory mein nahi mila.")
+                continue
+
+            if candidate.score < 0.85:
+                inventory_errors.append(f"'{product_query or seg}' aapki inventory mein nahi mila.")
                 continue
 
             sku = candidate.sku
@@ -486,10 +622,18 @@ class HinglishParser:
                     # OOS item is not added to deltas directly
                     continue
 
+            # Reject items with zero stock in inventory
+            if sku.stock_base_qty <= 0.0:
+                inventory_errors.append(f"{sku.name} aapki inventory mein stock mein nahi hai (Out of Stock).")
+                continue
+
             # If unit is still default "pkt", but SKU base unit is "tab", "m", "pcs", etc.,
-            # and no explicit pack unit was requested:
-            if unit == "pkt" and sku.base_unit in ["tab", "m", "pcs"]:
-                unit = sku.base_unit  # type: ignore
+            # or loose weight/volume SKU has pack_unit ("kg", "L"):
+            if unit == "pkt":
+                if sku.base_unit in ["tab", "m", "pcs"]:
+                    unit = sku.base_unit  # type: ignore
+                elif sku.base_unit in ["g", "ml"] and sku.pack_unit in ["kg", "L"]:
+                    unit = sku.pack_unit  # type: ignore
 
             # Deterministic Zero-LLM Base Unit Math
             qty_base: float = qty
@@ -543,15 +687,16 @@ class HinglishParser:
                 line_total_paise = int(qty * unit_price_paise)
             else:
                 # General deterministic pricing
+                price_basis = max(1, int(getattr(sku, "price_basis_qty", 1)))
                 if unit in ["peti", "strip", "coil"]:
-                    unit_price_paise = int(sku.mrp_paise * sku.pack_size)
-                    line_total_paise = int(qty * unit_price_paise)
+                    unit_price_paise = int(round(sku.mrp_paise * sku.pack_size / price_basis))
+                    line_total_paise = int(round(qty * unit_price_paise))
                 elif unit == "kg" and sku.base_unit == "g":
-                    unit_price_paise = int(sku.mrp_paise * 1000)
+                    unit_price_paise = int(round(sku.mrp_paise * 1000 / price_basis))
                     line_total_paise = int(round(qty * unit_price_paise))
                 else:
-                    unit_price_paise = sku.mrp_paise
-                    line_total_paise = int(round(qty_base * unit_price_paise))
+                    unit_price_paise = int(round(sku.mrp_paise / price_basis))
+                    line_total_paise = int(round(qty_base * sku.mrp_paise / price_basis))
 
             # Batch FEFO selection
             batch_no = sku.batches[0].batch_no if sku.batches else None
@@ -563,9 +708,20 @@ class HinglishParser:
             else:
                 remaining_base_qty = max(0.0, float(sku.stock_base_qty - qty_base))
 
+            is_explicit_update = bool(
+                re.search(r"\b(?:update|set|badlo|badal)\b", seg, re.IGNORECASE)
+            ) or (
+                bool(re.search(r"\b(?:karo|kar\s*do)\b", seg, re.IGNORECASE))
+                and not bool(re.search(r"\b(?:kaat|de|aur)\b", seg, re.IGNORECASE))
+                and (corrected_qty is not None or sku.sku_id in cart_sku_ids)
+            )
+            delta_action = "update" if is_explicit_update else "add"
+            delta_mode = "set" if delta_action == "update" else "increment"
+
             deltas.append(
                 VoiceLineDelta(
-                    action="add",
+                    action=delta_action,
+                    mode=delta_mode,
                     sku_id=sku.sku_id,
                     sku_name=sku.name,
                     qty_input=qty,
@@ -594,7 +750,12 @@ class HinglishParser:
             total_bill_paise = sum(d.line_total_paise for d in deltas)
             tts_reply_hi = f"{customer_name} ke khate mein kul {total_bill_paise // 100} rupaye darj kar diye gaye hain."
         elif deltas:
-            tts_reply_hi = f"{len(deltas)} item cart mein add kar diye gaye hain."
+            if inventory_errors:
+                tts_reply_hi = f"{len(deltas)} item add kiya. {' '.join(inventory_errors)}"
+            else:
+                tts_reply_hi = f"{len(deltas)} item cart mein add kar diye gaye hain."
+        elif inventory_errors:
+            tts_reply_hi = " ".join(inventory_errors)
         else:
             tts_reply_hi = "Kripya item ka naam aur sankhya bolein."
 

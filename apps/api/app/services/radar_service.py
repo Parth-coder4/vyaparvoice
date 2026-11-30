@@ -25,6 +25,7 @@ import aiosqlite
 from pydantic import BaseModel, Field
 
 from apps.api.app.core.config import settings
+from apps.api.app.core.errors import VyaparAppException
 from apps.api.app.mocks.voice_ocr_stubs import StoreMode, StockUnit
 from apps.api.app.services.ledger_service import LedgerService
 
@@ -120,9 +121,9 @@ class RadarService:
                 s.reorder_level, s.velocity_score, s.mrp_paise, s.cost_paise, s.stock_base_qty
             FROM sku_batches b
             JOIN skus s ON b.sku_id = s.id
-            WHERE b.returned_flag = 0 AND b.qty_base > 0
+            WHERE s.store_id = ? AND b.returned_flag = 0 AND b.qty_base > 0
         """
-        params: List[Any] = []
+        params: List[Any] = [store_id]
         if mode_filter != "all":
             batch_query += " AND LOWER(s.mode) = ?"
             params.append(mode_filter)
@@ -171,9 +172,9 @@ class RadarService:
                 s.id AS sku_id, s.name AS sku_name, s.mode, s.base_unit, s.pack_unit, s.pack_size,
                 s.reorder_level, s.velocity_score, s.mrp_paise, s.cost_paise, s.stock_base_qty
             FROM skus s
-            WHERE s.stock_base_qty <= s.reorder_level
+            WHERE s.store_id = ? AND s.stock_base_qty <= s.reorder_level
         """
-        sku_params: List[Any] = []
+        sku_params: List[Any] = [store_id]
         if mode_filter != "all":
             sku_query += " AND LOWER(s.mode) = ?"
             sku_params.append(mode_filter)
@@ -248,7 +249,11 @@ class RadarService:
         """
         if req.action == "mark_return":
             if not req.batch_no:
-                raise ValueError("batch_no is required for mark_return action")
+                raise VyaparAppException(
+                    code="BATCH_REQUIRED",
+                    status_code=422,
+                    message="batch_no is required for mark_return action",
+                )
 
             seq_id, event_hash, new_stock = await self.ledger_service.mark_return_batch(
                 sku_id=req.sku_id,
@@ -266,10 +271,16 @@ class RadarService:
             )
 
         elif req.action == "whatsapp_alert":
-            # Lookup SKU and batch to form WhatsApp text
-            cur = await self.db.execute("SELECT name FROM skus WHERE id = ?", (req.sku_id,))
+            # Lookup SKU and batch to form WhatsApp text scoped by store_id
+            cur = await self.db.execute("SELECT name FROM skus WHERE id = ? AND store_id = ?", (req.sku_id, store_id))
             sku_row = await cur.fetchone()
-            sku_name = sku_row["name"] if sku_row else req.sku_id
+            if not sku_row:
+                raise VyaparAppException(
+                    code="SKU_NOT_FOUND",
+                    status_code=404,
+                    message=f"SKU '{req.sku_id}' was not found in store '{store_id}'",
+                )
+            sku_name = sku_row["name"]
 
             b_cur = await self.db.execute(
                 "SELECT expiry_date, distributor_name FROM sku_batches WHERE sku_id = ? AND batch_no = ?",
@@ -286,8 +297,8 @@ class RadarService:
             encoded_text = urllib.parse.quote(msg)
             wa_url = f"https://wa.me/919829012345?text={encoded_text}"
 
-            # Get current stock
-            s_cur = await self.db.execute("SELECT stock_base_qty FROM skus WHERE id = ?", (req.sku_id,))
+            # Get current stock scoped by store_id
+            s_cur = await self.db.execute("SELECT stock_base_qty FROM skus WHERE id = ? AND store_id = ?", (req.sku_id, store_id))
             s_row = await s_cur.fetchone()
             curr_stock = float(s_row["stock_base_qty"]) if s_row else 0.0
 
@@ -316,4 +327,8 @@ class RadarService:
                 updated_stock_base_qty=new_stock,
             )
 
-        raise ValueError(f"Unknown radar action: {req.action}")
+        raise VyaparAppException(
+            code="UNKNOWN_ACTION",
+            status_code=400,
+            message=f"Unknown radar action: {req.action}",
+        )

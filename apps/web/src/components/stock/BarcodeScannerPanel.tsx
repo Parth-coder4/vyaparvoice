@@ -1,17 +1,28 @@
 "use client";
 
 import * as React from "react";
-import { lookupByBarcode, calculateBaseUnits, type SkuItem } from "@/lib/fuzzyCatalog";
+import {
+  lookupByBarcode,
+  calculateBaseUnits,
+  upsertCatalogSku,
+  type SkuItem,
+} from "@/lib/fuzzyCatalog";
 import { apiClient } from "@/lib/apiClient";
+import { dexieDb, incrementLocalStock, savePendingMutation } from "@/lib/dexieDb";
+import { triggerAutoSync } from "@/lib/syncQueue";
 import { usePosStore } from "@/store/posStore";
 import { cn } from "@/lib/utils";
 
 export interface BarcodeScannerPanelProps {
   onCommitSuccess?: (res: any) => void;
+  onAddNewSkuWithBarcode?: (barcode: string) => void;
 }
 
-export function BarcodeScannerPanel({ onCommitSuccess }: BarcodeScannerPanelProps) {
-  const { addToast } = usePosStore();
+export function BarcodeScannerPanel({
+  onCommitSuccess,
+  onAddNewSkuWithBarcode,
+}: BarcodeScannerPanelProps) {
+  const { addToast, offlineMode } = usePosStore();
 
   const [scannedCode, setScannedCode] = React.useState<string>("8901030010014");
   const [manualInput, setManualInput] = React.useState<string>("8901030010014");
@@ -60,10 +71,46 @@ export function BarcodeScannerPanel({ onCommitSuccess }: BarcodeScannerPanelProp
       setScanQty(1);
     } else {
       setMatchedSku(null);
+      // Hybrid verification: check Dexie first, then exact barcode match in online catalog
+      void (async () => {
+        try {
+          const cached = await dexieDb.skus.toArray();
+          const dexieMatch = cached.find(
+            (s) => s.barcode === clean || (s.barcode && clean.includes(s.barcode))
+          );
+          if (dexieMatch) {
+            upsertCatalogSku(dexieMatch);
+            setMatchedSku(dexieMatch);
+            setSelectedUnit(dexieMatch.pack_unit || dexieMatch.base_unit);
+            setScanQty(1);
+            return;
+          }
+        } catch {}
+
+        try {
+          const res = await apiClient.get<{ items: SkuItem[] }>(`/api/v1/catalog/skus?search=${encodeURIComponent(clean)}`);
+          if (res.data?.items && res.data.items.length > 0) {
+            const exact = res.data.items.find(
+              (s) => s.barcode === clean || (s.barcode && clean.includes(s.barcode))
+            );
+            if (exact) {
+              upsertCatalogSku(exact);
+              setMatchedSku(exact);
+              setSelectedUnit(exact.pack_unit || exact.base_unit);
+              setScanQty(1);
+              try {
+                await dexieDb.skus.put(exact);
+              } catch {}
+            }
+          }
+        } catch {
+          // Offline lookup finished
+        }
+      })();
     }
   };
 
-  // Camera toggle & zxing-wasm scanning
+  // Camera toggle & live frame decoding (BarcodeDetector + zxing-wasm fallback)
   const startCamera = async () => {
     setCameraError(null);
     if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) {
@@ -76,30 +123,81 @@ export function BarcodeScannerPanel({ onCommitSuccess }: BarcodeScannerPanelProp
         video: { facingMode: "environment" },
       });
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
       setCameraActive(true);
-    } catch (err: any) {
+    } catch {
       setCameraError("Camera permission denied or camera unavailable. Switched to manual entry mode.");
       setCameraActive(false);
     }
   };
 
-  const stopCamera = () => {
+  const stopCamera = React.useCallback(() => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
     setCameraActive(false);
-  };
+  }, []);
+
+  React.useEffect(() => {
+    if (!cameraActive || !streamRef.current || !videoRef.current) return;
+    const video = videoRef.current;
+    video.srcObject = streamRef.current;
+    void video.play().catch(() => {});
+
+    let cancelled = false;
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    const DetectorCtor = (window as any).BarcodeDetector;
+    const detector = DetectorCtor
+      ? new DetectorCtor({ formats: ["ean_13", "ean_8", "code_128", "data_matrix", "qr_code"] })
+      : null;
+
+    const timer = setInterval(async () => {
+      if (cancelled || video.readyState < 2) return;
+      try {
+        if (detector) {
+          const codes = await detector.detect(video);
+          if (codes && codes.length > 0 && codes[0].rawValue) {
+            const raw = String(codes[0].rawValue);
+            const fmt = codes[0].format === "data_matrix" ? "DataMatrix" : "EAN-13";
+            handleLookupCode(raw, fmt);
+            stopCamera();
+            return;
+          }
+        } else if (ctx && video.videoWidth > 0 && video.videoHeight > 0) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const { readBarcodesFromImageData } = await import("zxing-wasm");
+          const results = await readBarcodesFromImageData(imageData, {
+            formats: ["EAN-13", "DataMatrix", "QRCode"],
+          });
+          if (results && results.length > 0 && results[0].text) {
+            const fmt = results[0].format === "DataMatrix" ? "DataMatrix" : "EAN-13";
+            handleLookupCode(results[0].text, fmt);
+            stopCamera();
+          }
+        }
+      } catch {
+        // Ignore single-frame decode errors
+      }
+    }, 450);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [cameraActive, stopCamera]);
 
   React.useEffect(() => {
     return () => {
       stopCamera();
     };
-  }, []);
+  }, [stopCamera]);
 
   // Scan from file using zxing-wasm
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -158,30 +256,33 @@ export function BarcodeScannerPanel({ onCommitSuccess }: BarcodeScannerPanelProp
     if (!matchedSku || !mathPreview) return;
 
     setIsCommitting(true);
-    try {
-      const payload = {
-        source: "barcode",
-        mode: matchedSku.mode,
-        distributor_name: "Barcode / 2D Scanner Intake",
-        items: [
-          {
-            sku_id: matchedSku.sku_id,
-            sku_name: matchedSku.name,
-            qty: scanQty,
-            unit: selectedUnit,
-            pack_unit: matchedSku.pack_unit,
-            pack_size: matchedSku.pack_size,
-            qty_base: mathPreview.baseQty,
-            base_unit: matchedSku.base_unit,
-            barcode: scannedCode,
-            batch_no: `BAT-BC-${Date.now().toString().slice(-4)}`,
-            mrp_paise: matchedSku.mrp_paise,
-          },
-        ],
-      };
+    const payload = {
+      source: "barcode",
+      mode: matchedSku.mode,
+      distributor_name: "Barcode / 2D Scanner Intake",
+      items: [
+        {
+          sku_id: matchedSku.sku_id,
+          sku_name: matchedSku.name,
+          qty: scanQty,
+          unit: selectedUnit,
+          pack_unit: matchedSku.pack_unit,
+          pack_size: matchedSku.pack_size,
+          qty_base: mathPreview.baseQty,
+          base_unit: matchedSku.base_unit,
+          barcode: scannedCode,
+          batch_no: `BAT-BC-${Date.now().toString().slice(-4)}`,
+          mrp_paise: matchedSku.mrp_paise,
+        },
+      ],
+    };
 
+    try {
       const res = await apiClient.post<any>("/api/v1/stock/intake/commit", payload);
       setCommittedResult(res.data);
+
+      // In hybrid model: update local Dexie stock to match server
+      await incrementLocalStock([{ sku_id: matchedSku.sku_id, qty: mathPreview.baseQty }]);
 
       addToast({
         type: "ocr",
@@ -194,25 +295,30 @@ export function BarcodeScannerPanel({ onCommitSuccess }: BarcodeScannerPanelProp
         onCommitSuccess(res.data);
       }
     } catch {
-      // Deterministic offline fallback
-      const mockResult = {
-        committed_count: 1,
-        ledger_seq_id: 8822,
-        event_hash: "b8c7d6e5f4a3b2c109876543210fedcba9876543210abcdef0123456789abcde",
-        updated_sku_ids: [matchedSku.sku_id],
-        radar_refreshed: true,
+      // Hybrid offline fallback: update local Dexie stock and queue mutation for auto-sync
+      await incrementLocalStock([{ sku_id: matchedSku.sku_id, qty: mathPreview.baseQty }]);
+      await savePendingMutation({
+        type: "stock_intake",
+        endpoint: "/api/v1/stock/intake/commit",
+        payload,
+      });
+      triggerAutoSync(300);
+
+      const offlineResult = {
+        ledger_seq_id: "Offline-Local",
+        event_hash: "Pending cloud sync",
       };
-      setCommittedResult(mockResult);
+      setCommittedResult(offlineResult);
 
       addToast({
-        type: "ocr",
-        title: "Barcode Restock Committed",
-        message: `STOCK_IN_BARCODE: ${scanQty} ${selectedUnit} ${matchedSku.name} (${mathPreview.explanation}) committed to Ledger`,
+        type: "offline",
+        title: "Stock Verified & Saved Offline",
+        message: `STOCK_IN_BARCODE: ${scanQty} ${selectedUnit} ${matchedSku.name} saved offline. Will auto-sync when online.`,
         duration: 4500,
       });
 
       if (onCommitSuccess) {
-        onCommitSuccess(mockResult);
+        onCommitSuccess(offlineResult);
       }
     } finally {
       setIsCommitting(false);
@@ -224,9 +330,14 @@ export function BarcodeScannerPanel({ onCommitSuccess }: BarcodeScannerPanelProp
       {/* Scanner Viewfinder / Camera Feed */}
       <div className="relative w-full rounded-2xl overflow-hidden bg-inverse-surface shadow-md">
         <div className="relative h-60 w-full overflow-hidden bg-slate-900 flex items-center justify-center">
-          {cameraActive ? (
-            <video ref={videoRef} className="w-full h-full object-cover" autoPlay playsInline muted />
-          ) : (
+          <video
+            ref={videoRef}
+            className={cn("w-full h-full object-cover", !cameraActive && "hidden")}
+            autoPlay
+            playsInline
+            muted
+          />
+          {!cameraActive && (
             <div className="flex flex-col items-center justify-center p-6 text-center text-white/80 space-y-2">
               <div className="w-12 h-12 rounded-2xl bg-white/10 flex items-center justify-center text-secondary-fixed">
                 <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -284,7 +395,7 @@ export function BarcodeScannerPanel({ onCommitSuccess }: BarcodeScannerPanelProp
             <button
               type="button"
               onClick={startCamera}
-              className="px-3 py-1.5 rounded-lg bg-primary text-on-primary font-label-caps text-[11px] font-bold flex items-center gap-1 shadow-sm min-h-[36px]"
+              className="px-3 py-1.5 rounded-lg bg-primary text-white font-label-caps text-[11px] font-bold flex items-center gap-1 shadow-sm min-h-[36px]"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path
@@ -341,7 +452,7 @@ export function BarcodeScannerPanel({ onCommitSuccess }: BarcodeScannerPanelProp
           <button
             type="button"
             onClick={() => handleLookupCode(manualInput)}
-            className="h-10 px-3.5 rounded-lg bg-primary text-on-primary font-label-caps text-[11px] font-bold shadow-sm hover:bg-primary/90 transition-all shrink-0 min-h-[44px]"
+            className="h-10 px-3.5 rounded-lg bg-primary text-white font-label-caps text-[11px] font-bold shadow-sm hover:bg-primary/90 transition-all shrink-0 min-h-[44px]"
           >
             Lookup SKU
           </button>
@@ -453,7 +564,7 @@ export function BarcodeScannerPanel({ onCommitSuccess }: BarcodeScannerPanelProp
             type="button"
             disabled={isCommitting || !matchedSku}
             onClick={handleCommitBarcodeStock}
-            className="w-full h-12 rounded-xl bg-secondary text-on-secondary font-headline-md text-body-md font-bold flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all hover:bg-secondary-container hover:text-on-secondary-container disabled:opacity-50 min-h-[44px]"
+            className="w-full h-12 rounded-xl bg-secondary text-white font-headline-md text-body-md font-bold flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all hover:bg-secondary-container hover:text-on-secondary-container disabled:opacity-50 min-h-[44px]"
           >
             {isCommitting ? (
               <span className="flex items-center gap-2">
@@ -465,7 +576,7 @@ export function BarcodeScannerPanel({ onCommitSuccess }: BarcodeScannerPanelProp
               </span>
             ) : committedResult ? (
               <span className="flex items-center gap-1.5">
-                <svg className="w-5 h-5 text-on-secondary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                 </svg>
                 <span>Stock Committed (Seq #{committedResult.ledger_seq_id}) ✓</span>
@@ -481,11 +592,20 @@ export function BarcodeScannerPanel({ onCommitSuccess }: BarcodeScannerPanelProp
           </button>
         </div>
       ) : (
-        <div className="p-6 rounded-xl bg-surface-container-low border border-surface-container flex flex-col items-center justify-center text-center space-y-1">
+        <div className="p-6 rounded-xl bg-surface-container-low border border-surface-container flex flex-col items-center justify-center text-center space-y-3">
           <p className="font-body-md font-semibold text-on-surface">No matching SKU found for code: {scannedCode}</p>
           <p className="font-body-sm text-[12px] text-on-surface-variant">
-            Enter a valid barcode above or select one of the 1-tap demo test barcodes.
+            Enter a valid barcode above, select a demo barcode, or add this as a new SKU.
           </p>
+          {onAddNewSkuWithBarcode && scannedCode && (
+            <button
+              type="button"
+              onClick={() => onAddNewSkuWithBarcode(scannedCode)}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-primary text-white font-headline-md text-xs font-bold shadow-sm hover:opacity-95 active:scale-95 transition-all"
+            >
+              + Add New SKU with Barcode {scannedCode}
+            </button>
+          )}
         </div>
       )}
     </div>

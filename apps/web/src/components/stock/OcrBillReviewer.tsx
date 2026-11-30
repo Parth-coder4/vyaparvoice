@@ -2,8 +2,11 @@
 
 import * as React from "react";
 import { apiClient } from "@/lib/apiClient";
+import { incrementLocalStock, savePendingMutation } from "@/lib/dexieDb";
+import { triggerAutoSync } from "@/lib/syncQueue";
 import { usePosStore } from "@/store/posStore";
 import { cn } from "@/lib/utils";
+import { MASTER_SEED_SKUS, calculateBaseUnits } from "@/lib/fuzzyCatalog";
 
 export interface OcrItem {
   sku_id: string;
@@ -82,7 +85,7 @@ export interface OcrBillReviewerProps {
 }
 
 export function OcrBillReviewer({ onCommitSuccess }: OcrBillReviewerProps) {
-  const { toastOcr, addToast } = usePosStore();
+  const { toastOcr, addToast, offlineMode } = usePosStore();
 
   const [bill, setBill] = React.useState<OcrBillDraft>(INITIAL_BILL_DRAFT);
   const [isLoading, setIsLoading] = React.useState(false);
@@ -91,16 +94,18 @@ export function OcrBillReviewer({ onCommitSuccess }: OcrBillReviewerProps) {
   const [voiceEditApplied, setVoiceEditApplied] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [committedResponse, setCommittedResponse] = React.useState<any | null>(null);
+  const [uploadedPreviewUrl, setUploadedPreviewUrl] = React.useState<string | null>(null);
 
   // Load or parse draft invoice via E9
-  const loadBill = React.useCallback(async (voiceCorrection?: string) => {
+  const loadBill = React.useCallback(async (voiceCorrection?: string, imageB64?: string) => {
     setIsLoading(true);
     setErrorMsg(null);
 
     try {
       const res = await apiClient.post<OcrBillDraft>("/api/v1/stock/ocr/parse", {
         mode: "kirana",
-        demo_bill_id: "INV-8821",
+        demo_bill_id: imageB64 ? undefined : "INV-8821",
+        image_b64: imageB64 || undefined,
         voice_correction: voiceCorrection || undefined,
       });
 
@@ -192,6 +197,20 @@ export function OcrBillReviewer({ onCommitSuccess }: OcrBillReviewerProps) {
     loadBill(correctionText);
   };
 
+  // Upload / Capture real distributor bill image and send base64 to E9 OCR endpoint
+  const handleBillImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      setUploadedPreviewUrl(dataUrl);
+      const b64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+      void loadBill(voiceCorrectionInput || undefined, b64);
+    };
+    reader.readAsDataURL(file);
+  };
+
   // Commit Verified Stock to Ledger via E10
   const handleCommitStock = async () => {
     setIsCommitting(true);
@@ -218,6 +237,22 @@ export function OcrBillReviewer({ onCommitSuccess }: OcrBillReviewerProps) {
       const res = await apiClient.post<any>("/api/v1/stock/intake/commit", intakePayload);
       setCommittedResponse(res.data);
 
+      // In hybrid model: update local Dexie stock immediately (converted to base units)
+      const localItems = intakePayload.items.map((it: any) => {
+        const sku = MASTER_SEED_SKUS.find((s) => s.sku_id === it.sku_id);
+        const qty = sku
+          ? calculateBaseUnits({
+              qty: it.qty,
+              unit: it.unit,
+              packUnit: sku.pack_unit || it.pack_unit,
+              packSize: sku.pack_size || 1,
+              baseUnit: sku.base_unit,
+            }).baseQty
+          : it.qty;
+        return { sku_id: it.sku_id, qty };
+      });
+      await incrementLocalStock(localItems);
+
       // Hinglish confirmation toast
       toastOcr({
         invoiceNo: bill.invoice_no,
@@ -229,24 +264,42 @@ export function OcrBillReviewer({ onCommitSuccess }: OcrBillReviewerProps) {
         onCommitSuccess(res.data);
       }
     } catch {
-      // Deterministic offline fallback commit
-      const mockSuccess = {
-        committed_count: bill.items.length,
-        ledger_seq_id: 8821,
-        event_hash: "a9f8b472e3d90214c7b6543210fedcba9876543210abcdef0123456789abcdef",
-        updated_sku_ids: bill.items.map((it) => it.sku_id),
-        radar_refreshed: true,
+      // Hybrid offline fallback: update local stock (converted to base units) and queue mutation
+      const localItems = intakePayload.items.map((it: any) => {
+        const sku = MASTER_SEED_SKUS.find((s) => s.sku_id === it.sku_id);
+        const qty = sku
+          ? calculateBaseUnits({
+              qty: it.qty,
+              unit: it.unit,
+              packUnit: sku.pack_unit || it.pack_unit,
+              packSize: sku.pack_size || 1,
+              baseUnit: sku.base_unit,
+            }).baseQty
+          : it.qty;
+        return { sku_id: it.sku_id, qty };
+      });
+      await incrementLocalStock(localItems);
+      await savePendingMutation({
+        type: "stock_intake",
+        endpoint: "/api/v1/stock/intake/commit",
+        payload: intakePayload,
+      });
+      triggerAutoSync(300);
+
+      const offlineRes = {
+        ledger_seq_id: "Offline-Local",
+        event_hash: "Pending cloud sync",
       };
-      setCommittedResponse(mockSuccess);
+      setCommittedResponse(offlineRes);
 
       toastOcr({
         invoiceNo: bill.invoice_no,
-        editNote: `Voice Edit Applied: Parle-G 80g 8 Peti (-Rs 480 -> Rs ${(bill.total_paise / 100).toLocaleString("en-IN")})`,
+        editNote: bill.voice_note ? `${bill.voice_note} (Saved Offline)` : `Saved offline, will auto-sync with online server`,
         totalPaise: bill.total_paise,
       });
 
       if (onCommitSuccess) {
-        onCommitSuccess(mockSuccess);
+        onCommitSuccess(offlineRes);
       }
     } finally {
       setIsCommitting(false);
@@ -255,11 +308,36 @@ export function OcrBillReviewer({ onCommitSuccess }: OcrBillReviewerProps) {
 
   return (
     <div className="w-full space-y-4">
+      {/* Real Bill Image Upload / Camera Capture Bar */}
+      <div className="flex items-center justify-between gap-2 bg-surface-container-lowest rounded-xl p-2.5 border border-outline-variant shadow-sm">
+        <span className="text-xs font-semibold text-on-surface">
+          Scan Distributor Bill (Photo / Gallery)
+        </span>
+        <label className="min-h-[38px] px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-bold cursor-pointer flex items-center gap-1.5 hover:opacity-95 shrink-0">
+          <span>{isLoading ? "Scanning..." : "Upload / Camera"}</span>
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleBillImageUpload}
+            aria-label="Upload distributor bill image"
+            className="hidden"
+          />
+        </label>
+      </div>
+
       {/* Simulated Intelligent Camera Viewfinder & OCR Layer */}
       <div className="relative w-full rounded-2xl overflow-hidden bg-inverse-surface shadow-md">
         <div className="relative h-64 w-full overflow-hidden bg-gradient-to-b from-slate-900 via-slate-800 to-inverse-surface flex items-center justify-center">
-          {/* Stylized Document Illustration with Zero External Image URLs */}
-          <div className="relative w-11/12 max-w-sm h-52 bg-white/95 rounded-lg shadow-xl p-3 flex flex-col justify-between border border-white/20 select-none">
+          {uploadedPreviewUrl ? (
+            <img
+              src={uploadedPreviewUrl}
+              alt="Uploaded distributor bill"
+              className="w-full h-full object-contain bg-slate-900"
+            />
+          ) : (
+            /* Stylized Document Illustration with Zero External Image URLs */
+            <div className="relative w-11/12 max-w-sm h-52 bg-white/95 rounded-lg shadow-xl p-3 flex flex-col justify-between border border-white/20 select-none">
             {/* Invoice Top Header */}
             <div className="flex items-center justify-between border-b border-slate-200 pb-2">
               <div className="flex items-center gap-1.5">
@@ -306,6 +384,7 @@ export function OcrBillReviewer({ onCommitSuccess }: OcrBillReviewerProps) {
               </span>
             </div>
           </div>
+          )}
 
           {/* Scanner Overlay UI */}
           <div className="absolute inset-0 bg-gradient-to-t from-inverse-surface via-transparent to-black/50 flex flex-col justify-between p-3 pointer-events-none">
@@ -594,8 +673,8 @@ export function OcrBillReviewer({ onCommitSuccess }: OcrBillReviewerProps) {
         </div>
 
         <div className="flex items-start gap-2.5 bg-surface-container-lowest p-2.5 rounded-lg shadow-inner">
-          <div className="w-8 h-8 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shrink-0 mt-0.5">
-            <svg className="w-4 h-4 text-on-primary-container" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <div className="w-8 h-8 rounded-full bg-primary-container text-white-container flex items-center justify-center shrink-0 mt-0.5">
+            <svg className="w-4 h-4 text-white-container" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -633,7 +712,7 @@ export function OcrBillReviewer({ onCommitSuccess }: OcrBillReviewerProps) {
                 <button
                   type="button"
                   onClick={() => handleApplyVoiceEdit("Parle-G 10 peti nahi, 8 peti aaya hai")}
-                  className="px-2.5 py-1 rounded bg-primary text-on-primary font-label-caps text-[11px] font-bold shadow-sm hover:bg-primary/90 transition-all min-h-[30px]"
+                  className="px-2.5 py-1 rounded bg-primary text-white font-label-caps text-[11px] font-bold shadow-sm hover:bg-primary/90 transition-all min-h-[30px]"
                 >
                   Apply Voice Edit: &ldquo;10 Peti -&gt; 8 Peti&rdquo;
                 </button>
@@ -718,7 +797,7 @@ export function OcrBillReviewer({ onCommitSuccess }: OcrBillReviewerProps) {
             type="button"
             disabled={isCommitting || !!committedResponse}
             onClick={handleCommitStock}
-            className="col-span-8 h-12 rounded-xl bg-secondary text-on-secondary font-headline-md text-body-md font-bold flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all hover:bg-secondary-container hover:text-on-secondary-container disabled:opacity-50 min-h-[44px]"
+            className="col-span-8 h-12 rounded-xl bg-secondary text-white font-headline-md text-body-md font-bold flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all hover:bg-secondary-container hover:text-on-secondary-container disabled:opacity-50 min-h-[44px]"
           >
             {isCommitting ? (
               <span className="flex items-center gap-2">
@@ -730,7 +809,7 @@ export function OcrBillReviewer({ onCommitSuccess }: OcrBillReviewerProps) {
               </span>
             ) : committedResponse ? (
               <span className="flex items-center gap-1.5">
-                <svg className="w-5 h-5 text-on-secondary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                 </svg>
                 <span>Committed to Ledger ✓</span>

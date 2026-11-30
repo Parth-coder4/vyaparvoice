@@ -21,6 +21,7 @@ export default function LoginPage() {
     setPhone,
     authMethod,
     setAuthMethod,
+    demoHint,
     shopName,
     counterLabel,
     deviceKey,
@@ -126,7 +127,9 @@ export default function LoginPage() {
       addToast({
         type: "info",
         title: `OTP Dispatched (${channel.toUpperCase()})`,
-        message: `Demo OTP: 1234 sent to +91 ${phone}`,
+        message: res.demo_hint
+          ? `${res.demo_hint} sent to +91 ${phone}`
+          : `Verification OTP dispatched to +91 ${phone}`,
       });
       otpInputRefs[0].current?.focus();
     } catch {
@@ -412,7 +415,11 @@ export default function LoginPage() {
                     Enter 4-Digit OTP Code
                   </label>
                   <span className="font-mono text-xs text-secondary font-bold">
-                    {countdown > 0 ? `Resend in 0:${countdown < 10 ? `0${countdown}` : countdown}` : "Demo OTP: 1234 | Resend in 30s"}
+                    {countdown > 0
+                      ? `Resend in 0:${countdown < 10 ? `0${countdown}` : countdown}`
+                      : demoHint
+                      ? demoHint
+                      : "Resend available"}
                   </span>
                 </div>
 
@@ -497,7 +504,7 @@ export default function LoginPage() {
               onSubmit={(p) => executeVerifyPin(p)}
               onSwitchToOtp={() => setAuthMethod("otp")}
               onOpenStoreSetup={() => setIsSetupOpen(true)}
-              phone={`+91 ${phone}`}
+              phone={`+91 ${phone || "9829012345"}`}
               loading={isLoading}
               error={error}
             />

@@ -7,10 +7,11 @@ from apps.api.app.main import app
 from apps.api.app.seed.seed_data import seed_database
 from apps.api.app.core.config import settings
 from apps.api.app.services.auth_service import (
-    _otp_send_tracker,
     sign_session_token,
     verify_session_token,
+    verify_token,
     hash_pin_code,
+    verify_pin_code,
 )
 
 
@@ -20,6 +21,7 @@ def setup_auth_test_db(tmp_path_factory):
     tmp_dir = tmp_path_factory.mktemp("auth_db")
     db_path = str(tmp_dir / "test_auth.db")
     settings.SQLITE_DB_PATH = db_path
+    settings.DEMO_AUTH = True
     seed_database(db_path=db_path, force_reseed=True)
     yield db_path
 
@@ -27,7 +29,6 @@ def setup_auth_test_db(tmp_path_factory):
 @pytest.mark.asyncio
 async def test_otp_send_whatsapp_and_sms():
     """E1: Test OTP dispatch over WhatsApp and SMS channels."""
-    _otp_send_tracker.clear()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # 1. WhatsApp send
         res = await client.post(
@@ -217,7 +218,8 @@ async def test_store_profile_and_setup_endpoints(setup_auth_test_db):
         cur.execute("SELECT shop_name, pin_hash, active_mode FROM stores WHERE id = 'STORE-001'")
         db_row = cur.fetchone()
         assert db_row[0] == "Shree Ganesh Retail, Pharma & Electricals"
-        assert db_row[1] == hash_pin_code("5678")
+        assert db_row[1].startswith("scrypt$v=1$")
+        assert verify_pin_code("5678", db_row[1])[0] is True
         assert db_row[2] == "medical"
         conn.close()
 
@@ -242,9 +244,15 @@ async def test_tampered_token_rejection():
     """Verify that tampered or corrupted bearer tokens are rejected with 401."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # Create a valid token and tamper with the signature
-        valid_token = sign_session_token({"store_id": "STORE-001", "exp": int(time.time()) + 3600})
-        payload_part, sig_part = valid_token.split(".")
-        tampered_token = f"{payload_part}.{sig_part[:-4]}ffff"
+        valid_token = sign_session_token({
+            "sub": "STORE-001",
+            "store_id": "STORE-001",
+            "iat": int(time.time()),
+            "exp": int(time.time()) + 3600,
+            "token_version": 1,
+        })
+        parts = valid_token.split(".")
+        tampered_token = f"{parts[0]}.{parts[1]}.{parts[2][:-4]}ffff"
 
         res = await client.get(
             "/api/v1/store/profile",

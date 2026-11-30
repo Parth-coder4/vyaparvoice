@@ -1,3 +1,4 @@
+import logging
 from typing import Any, Dict, Optional
 from pydantic import BaseModel, Field
 from fastapi import Request, status
@@ -5,11 +6,14 @@ from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+logger = logging.getLogger("vyaparvoice_api.errors")
+
 
 class ErrorDetail(BaseModel):
     code: str
     message: str
     degraded_mode: bool = False
+    details: Optional[Dict[str, Any]] = None
 
 
 class ErrorEnvelope(BaseModel):
@@ -23,11 +27,15 @@ class VyaparAppException(Exception):
         message: str,
         status_code: int = status.HTTP_400_BAD_REQUEST,
         degraded_mode: bool = False,
+        details: Optional[Dict[str, Any]] = None,
+        headers: Optional[Dict[str, str]] = None,
     ):
         self.code = code
         self.message = message
         self.status_code = status_code
         self.degraded_mode = degraded_mode
+        self.details = details
+        self.headers = headers
         super().__init__(message)
 
 
@@ -36,11 +44,13 @@ def build_error_response(
     message: str,
     status_code: int = status.HTTP_400_BAD_REQUEST,
     degraded_mode: bool = False,
+    details: Optional[Dict[str, Any]] = None,
+    headers: Optional[Dict[str, str]] = None,
 ) -> JSONResponse:
     envelope = ErrorEnvelope(
-        error=ErrorDetail(code=code, message=message, degraded_mode=degraded_mode)
+        error=ErrorDetail(code=code, message=message, degraded_mode=degraded_mode, details=details)
     )
-    return JSONResponse(status_code=status_code, content=envelope.model_dump())
+    return JSONResponse(status_code=status_code, content=envelope.model_dump(), headers=headers)
 
 
 async def vyapar_exception_handler(request: Request, exc: VyaparAppException) -> JSONResponse:
@@ -49,6 +59,8 @@ async def vyapar_exception_handler(request: Request, exc: VyaparAppException) ->
         message=exc.message,
         status_code=exc.status_code,
         degraded_mode=exc.degraded_mode,
+        details=exc.details,
+        headers=exc.headers,
     )
 
 
@@ -84,8 +96,14 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 
 async def generic_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.error(
+        "Unhandled exception on %s %s",
+        request.method,
+        request.url.path,
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
     return build_error_response(
         code="INTERNAL_SERVER_ERROR",
-        message=str(exc) if str(exc) else "An unexpected error occurred",
+        message="An unexpected internal error occurred",
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
     )

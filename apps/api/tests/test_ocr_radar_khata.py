@@ -571,7 +571,8 @@ async def test_e14_ledger_events_verify_chain_and_tamper_detection(test_db):
         cur.execute("SELECT seq_id FROM ledger_events ORDER BY seq_id DESC LIMIT 1")
         last_seq_id = cur.fetchone()[0]
 
-        # Alter the payload maliciously
+        # Alter the payload maliciously (drop trigger to simulate out-of-band disk modification)
+        cur.execute("DROP TRIGGER IF EXISTS prevent_ledger_events_update")
         cur.execute(
             "UPDATE ledger_events SET payload_json = '{\"tampered\": true}' WHERE seq_id = ?",
             (last_seq_id,),

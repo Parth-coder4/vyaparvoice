@@ -61,7 +61,7 @@ def fresh_test_db(tmp_path):
 # =====================================================================
 
 def test_bulk_to_loose_augmentin_loose_tabs():
-    """Augmentin 625 Duo: 4 tabs cut from 10-tab strip -> 6 tabs remaining in strip."""
+    """Augmentin 625 Duo: 4 tabs cut from stock (40 tabs) -> 36 tabs remaining in stock."""
     sku = next(s for s in CANONICAL_SKUS if s.sku_id == "SKU-MED-003")
     res = normalize_bulk_to_loose(sku, qty_input=4.0, unit_input="tab")
 
@@ -69,12 +69,12 @@ def test_bulk_to_loose_augmentin_loose_tabs():
     assert res["base_unit"] == "tab"
     assert res["unit_price_paise"] == 2010
     assert res["line_total_paise"] == 8040  # 4 * 2010 = 8040 paise (Rs 80.40)
-    # 10 - 4 = 6 tabs remaining in open strip
-    assert res["remaining_base_qty"] == 6.0
+    # Fix 5: Real remaining stock: stock_base_qty (40.0) - qty_base (4.0) = 36.0
+    assert res["remaining_base_qty"] == 36.0
 
 
 def test_bulk_to_loose_finolex_wire_cut():
-    """Finolex 2.5mm: 15m cut from 90m coil -> 75m remaining, Rs 540 line total."""
+    """Finolex 2.5mm: 15m cut from stock (450m) -> 435m remaining, Rs 540 line total."""
     sku = next(s for s in CANONICAL_SKUS if s.sku_id == "SKU-ELE-001")
     res = normalize_bulk_to_loose(sku, qty_input=15.0, unit_input="m")
 
@@ -82,8 +82,8 @@ def test_bulk_to_loose_finolex_wire_cut():
     assert res["base_unit"] == "m"
     assert res["unit_price_paise"] == 3600  # Rs 36.00/m
     assert res["line_total_paise"] == 54000  # 15 * 3600 = 54000 paise (Rs 540.00)
-    # 90m - 15m = 75m remaining in open coil
-    assert res["remaining_base_qty"] == 75.0
+    # Fix 5: Real remaining stock: stock_base_qty (450.0) - qty_base (15.0) = 435.0
+    assert res["remaining_base_qty"] == 435.0
 
 
 def test_bulk_to_loose_parle_g_peti_to_packets():
@@ -147,10 +147,12 @@ def test_oos_salt_substitute_dolo_to_calpol():
     assert sub.requested_sku == dolo.name
     assert sub.salt_name == "Paracetamol 650mg"
     assert sub.substitute_sku_id == "SKU-MED-002"
-    assert sub.substitute_name == "Calpol 650"
+    # Fix 8: Dynamic product name without hardcoding
+    assert sub.substitute_name == "Calpol 650 Tablet"
     assert sub.strips_in_stock == 12
     assert sub.mrp_paise == 3200
     assert "Calpol 650" in sub.prompt_hi
+    assert sub.requires_prescription_confirmation is False
 
 
 def test_2pc_clarification_havells_mcb():
@@ -468,6 +470,8 @@ async def test_ledger_tamper_detection_modified_payload(fresh_test_db):
     conn = sqlite3.connect(fresh_test_db)
     cur = conn.cursor()
 
+    # Drop trigger to simulate out-of-band disk tampering
+    cur.execute("DROP TRIGGER IF EXISTS prevent_ledger_events_update")
     # Tamper with event #2's payload directly in SQLite
     cur.execute("UPDATE ledger_events SET payload_json = '{\"tampered\": true}' WHERE seq_id = 2")
     conn.commit()
@@ -487,6 +491,7 @@ async def test_ledger_tamper_detection_modified_hash(fresh_test_db):
     cur = conn.cursor()
 
     fake_hash = "deadbeef" * 8
+    cur.execute("DROP TRIGGER IF EXISTS prevent_ledger_events_update")
     cur.execute("UPDATE ledger_events SET event_hash = ? WHERE seq_id = 2", (fake_hash,))
     conn.commit()
 
@@ -504,6 +509,7 @@ async def test_ledger_tamper_detection_broken_chain_link(fresh_test_db):
     cur = conn.cursor()
 
     broken_prev = "1" * 64
+    cur.execute("DROP TRIGGER IF EXISTS prevent_ledger_events_update")
     cur.execute("UPDATE ledger_events SET prev_hash = ? WHERE seq_id = 2", (broken_prev,))
     conn.commit()
 

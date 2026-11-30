@@ -4,25 +4,27 @@ Contract Version: v1.0 (Endpoints E13, E14, E15, W6, R3, C1, C2, C4).
 """
 
 import json
+import uuid
 from typing import List, Optional, Literal
 import aiosqlite
 from fastapi import APIRouter, Depends, Query, Path
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
+from apps.api.app.core.clock import Clock
 from apps.api.app.core.database import get_db
+from apps.api.app.core.security import get_current_store_id
 from apps.api.app.core.errors import VyaparAppException
-from apps.api.app.services.auth_service import verify_session_token, DEFAULT_STORE_ID
 from apps.api.app.services.ledger_service import (
     LedgerService,
     LedgerVerifyResponse,
     CheckoutReceiptResponse,
     ReceiptTrack,
+    canonical_json,
+    compute_ledger_hash,
 )
 from apps.api.app.services.unit_fefo_engine import calculate_gst_split
 
 router = APIRouter(prefix="/api/v1", tags=["khata_ledger"])
-security = HTTPBearer(auto_error=False)
 
 
 # --- SCHEMAS ---
@@ -41,17 +43,29 @@ class KhataListResponse(BaseModel):
     total_receivable_paise: int = 0
 
 
-async def get_khata_store_id(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-) -> str:
-    """Extracts store_id from bearer token; defaults to STORE-001."""
-    if credentials and credentials.credentials:
-        try:
-            payload = verify_session_token(credentials.credentials)
-            return payload.get("store_id") or payload.get("sub") or DEFAULT_STORE_ID
-        except Exception:
-            pass
-    return DEFAULT_STORE_ID
+class CreateKhataCustomerRequest(BaseModel):
+    name: str
+    phone: Optional[str] = None
+    balance_paise: int = 0
+    note: Optional[str] = None
+
+
+class CustomerTransactionRequest(BaseModel):
+    amount_paise: int
+    tx_type: str = "udhaar"
+    note: Optional[str] = None
+
+
+class CustomerTransactionResponse(BaseModel):
+    customer_id: str
+    name: str
+    prev_balance_paise: int
+    new_balance_paise: int
+    amount_paise: int
+    tx_type: str
+    ledger_seq_id: Optional[int] = None
+    event_hash: Optional[str] = None
+    timestamp: str
 
 
 # --- ENDPOINTS E13, E14, E15 ---
@@ -63,7 +77,7 @@ async def get_khata_store_id(
 )
 async def get_khata_customers(
     search: Optional[str] = Query(None, description="Search by customer name or phone"),
-    store_id: str = Depends(get_khata_store_id),
+    store_id: str = Depends(get_current_store_id),
     db: aiosqlite.Connection = Depends(get_db),
 ) -> KhataListResponse:
     """
@@ -127,7 +141,7 @@ async def get_khata_customers(
 async def get_ledger_events(
     limit: int = Query(50, description="Max events to return"),
     verify_chain: bool = Query(True, description="Whether to execute cryptographic SHA-256 audit"),
-    store_id: str = Depends(get_khata_store_id),
+    store_id: str = Depends(get_current_store_id),
     db: aiosqlite.Connection = Depends(get_db),
 ) -> LedgerVerifyResponse:
     """
@@ -136,7 +150,7 @@ async def get_ledger_events(
     Verifies chain_valid, checked_count, and flags any broken_seq_id on tampering.
     """
     service = LedgerService(db)
-    res = await service.verify_hash_chain()
+    res = await service.verify_hash_chain(store_id=store_id)
 
     # If limit specified, slice events while preserving verification results
     if limit and len(res.events) > limit:
@@ -153,7 +167,7 @@ async def get_ledger_events(
 async def get_receipt_by_id(
     receipt_id: str = Path(..., description="Receipt ID to retrieve"),
     track: Optional[ReceiptTrack] = Query(None, description="Toggle between gst_pakka and estimate"),
-    store_id: str = Depends(get_khata_store_id),
+    store_id: str = Depends(get_current_store_id),
     db: aiosqlite.Connection = Depends(get_db),
 ) -> CheckoutReceiptResponse:
     """
@@ -164,7 +178,7 @@ async def get_receipt_by_id(
     cur = await db.execute("SELECT * FROM receipts WHERE id = ?", (receipt_id,))
     row = await cur.fetchone()
 
-    if not row:
+    if not row or row["store_id"] != store_id:
         raise VyaparAppException(
             status_code=404,
             code="RECEIPT_NOT_FOUND",
@@ -174,13 +188,16 @@ async def get_receipt_by_id(
     # Fetch store info
     s_cur = await db.execute("SELECT shop_name, device_key FROM stores WHERE id = ?", (row["store_id"],))
     store_row = await s_cur.fetchone()
-    store_name = store_row["shop_name"] if store_row else "Shree Ganesh Retail and Medical"
-    device_key = store_row["device_key"] if store_row else "EDL-POS-JAIPUR-04"
+    store_name = store_row["shop_name"] if store_row and store_row["shop_name"] else "Shree Ganesh Retail and Medical"
+    device_key = store_row["device_key"] if store_row and store_row["device_key"] else "EDL-POS-JAIPUR-04"
 
     # Fetch customer name if present
     customer_name = None
     if row["customer_id"]:
-        c_cur = await db.execute("SELECT name FROM khata_customers WHERE id = ?", (row["customer_id"],))
+        c_cur = await db.execute(
+            "SELECT name FROM khata_customers WHERE id = ? AND store_id = ?",
+            (row["customer_id"], row["store_id"]),
+        )
         c_row = await c_cur.fetchone()
         if c_row:
             customer_name = c_row["name"]
@@ -229,4 +246,170 @@ async def get_receipt_by_id(
         event_hash=row["event_hash"] or "",
         prev_hash=prev_hash,
         created_at=row["created_at"],
+        short_hash=(row["event_hash"] or "")[:8],
+    )
+
+
+@router.post(
+    "/khata/customers",
+    response_model=KhataCustomer,
+    summary="Create or ensure a Khata customer in the online store database",
+)
+async def create_khata_customer(
+    req: CreateKhataCustomerRequest,
+    store_id: str = Depends(get_current_store_id),
+    db: aiosqlite.Connection = Depends(get_db),
+) -> KhataCustomer:
+    clean_name = req.name.strip()
+    if not clean_name:
+        raise VyaparAppException(
+            code="CUSTOMER_NAME_REQUIRED",
+            status_code=422,
+            message="Customer name is required",
+        )
+
+    now_ts = Clock.now_iso()
+
+    # Check if a customer with the same phone or clean name already exists in this store
+    if req.phone and req.phone.strip():
+        cur = await db.execute(
+            "SELECT * FROM khata_customers WHERE store_id = ? AND phone = ?",
+            (store_id, req.phone.strip()),
+        )
+        existing = await cur.fetchone()
+        if existing:
+            bal_rs = (existing["balance_paise"] or 0) / 100.0
+            return KhataCustomer(
+                customer_id=existing["id"],
+                name=existing["name"],
+                phone=existing["phone"],
+                balance_paise=existing["balance_paise"] or 0,
+                last_tx_at=existing["last_tx_at"],
+                whatsapp_reminder_text=f"Namaste {existing['name']} ji, aapka VyaparVoice khata baaki Rs {bal_rs:.2f} hai. Dhanyawad!",
+            )
+
+    cur = await db.execute(
+        "SELECT * FROM khata_customers WHERE store_id = ? AND LOWER(TRIM(name)) = ?",
+        (store_id, clean_name.lower()),
+    )
+    existing_by_name = await cur.fetchone()
+    if existing_by_name:
+        bal_rs = (existing_by_name["balance_paise"] or 0) / 100.0
+        return KhataCustomer(
+            customer_id=existing_by_name["id"],
+            name=existing_by_name["name"],
+            phone=existing_by_name["phone"],
+            balance_paise=existing_by_name["balance_paise"] or 0,
+            last_tx_at=existing_by_name["last_tx_at"],
+            whatsapp_reminder_text=f"Namaste {existing_by_name['name']} ji, aapka VyaparVoice khata baaki Rs {bal_rs:.2f} hai. Dhanyawad!",
+        )
+
+    cust_id = f"KHATA-CUST-{uuid.uuid4().hex[:6].upper()}"
+    balance_paise = max(0, int(req.balance_paise or 0))
+
+    await db.execute(
+        """
+        INSERT INTO khata_customers (id, store_id, name, phone, balance_paise, last_tx_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (cust_id, store_id, clean_name, req.phone.strip() if req.phone else None, balance_paise, now_ts),
+    )
+    await db.commit()
+
+    bal_rs = balance_paise / 100.0
+    return KhataCustomer(
+        customer_id=cust_id,
+        name=clean_name,
+        phone=req.phone.strip() if req.phone else None,
+        balance_paise=balance_paise,
+        last_tx_at=now_ts,
+        whatsapp_reminder_text=f"Namaste {clean_name} ji, aapka VyaparVoice khata baaki Rs {bal_rs:.2f} hai. Dhanyawad!",
+    )
+
+
+@router.post(
+    "/khata/customers/{customer_id}/transaction",
+    response_model=CustomerTransactionResponse,
+    summary="Record a direct customer Udhaar or Jama transaction in the online ledger",
+)
+async def record_customer_transaction(
+    customer_id: str = Path(..., description="Target customer ID"),
+    req: CustomerTransactionRequest = ...,
+    store_id: str = Depends(get_current_store_id),
+    db: aiosqlite.Connection = Depends(get_db),
+) -> CustomerTransactionResponse:
+    now_ts = Clock.now_iso()
+    cur = await db.execute(
+        "SELECT id, name, balance_paise FROM khata_customers WHERE id = ? AND store_id = ?",
+        (customer_id, store_id),
+    )
+    cust = await cur.fetchone()
+    if not cust:
+        raise VyaparAppException(
+            code="CUSTOMER_NOT_FOUND",
+            status_code=404,
+            message=f"Customer '{customer_id}' not found in store '{store_id}'",
+        )
+
+    prev_balance = int(cust["balance_paise"] or 0)
+    abs_amt = abs(int(req.amount_paise))
+
+    if req.tx_type.lower() in ("payment", "jama"):
+        new_balance = max(0, prev_balance - abs_amt)
+    else:
+        new_balance = prev_balance + abs_amt
+
+    await db.execute(
+        "UPDATE khata_customers SET balance_paise = ?, last_tx_at = ? WHERE id = ? AND store_id = ?",
+        (new_balance, now_ts, customer_id, store_id),
+    )
+
+    last_evt_cur = await db.execute(
+        "SELECT event_hash FROM ledger_events WHERE store_id = ? ORDER BY seq_id DESC LIMIT 1",
+        (store_id,),
+    )
+    last_row = await last_evt_cur.fetchone()
+    prev_hash = last_row["event_hash"] if last_row and last_row["event_hash"] else ("0" * 64)
+
+    event_id = f"EVT-TX-{uuid.uuid4().hex[:8].upper()}"
+    canonical_payload = canonical_json({
+        "customer_id": customer_id,
+        "customer_name": cust["name"],
+        "tx_type": req.tx_type,
+        "amount_paise": abs_amt,
+        "prev_balance_paise": prev_balance,
+        "new_balance_paise": new_balance,
+        "note": req.note,
+    })
+    event_hash = compute_ledger_hash(
+        prev_hash=prev_hash,
+        event_type="CUSTOMER_TRANSACTION",
+        canonical_payload=canonical_payload,
+        created_at=now_ts,
+        event_id=event_id,
+        store_id=store_id,
+        version=2,
+    )
+
+    ins = await db.execute(
+        """
+        INSERT INTO ledger_events (
+            event_id, event_type, store_id, payload_json, prev_hash, event_hash, hash_version, created_at
+        ) VALUES (?, 'CUSTOMER_TRANSACTION', ?, ?, ?, ?, 2, ?)
+        """,
+        (event_id, store_id, canonical_payload, prev_hash, event_hash, now_ts),
+    )
+    ledger_seq_id = ins.lastrowid
+    await db.commit()
+
+    return CustomerTransactionResponse(
+        customer_id=customer_id,
+        name=cust["name"],
+        prev_balance_paise=prev_balance,
+        new_balance_paise=new_balance,
+        amount_paise=abs_amt,
+        tx_type=req.tx_type,
+        ledger_seq_id=ledger_seq_id,
+        event_hash=event_hash,
+        timestamp=now_ts,
     )

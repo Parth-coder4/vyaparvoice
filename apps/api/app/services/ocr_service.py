@@ -170,15 +170,31 @@ class OcrVisionService:
         # If response parsed, return cloud bill draft; fallback to offline if schema fails
         try:
             parsed = json.loads(text.strip("```json").strip("```").strip())
-            # Map parsed items
+            parsed_items = [
+                OcrItem(
+                    sku_id=str(it.get("sku_id") or f"SKU-OCR-{idx+1}"),
+                    sku_name=str(it.get("sku_name") or it.get("name") or "Item"),
+                    qty=float(it.get("qty") or 1.0),
+                    unit=str(it.get("unit") or "pkt").lower(),  # type: ignore
+                    pack_unit=it.get("pack_unit"),
+                    rate_paise=int(it.get("rate_paise") or 0),
+                    line_total_paise=int(it.get("line_total_paise") or round(float(it.get("qty") or 1.0) * int(it.get("rate_paise") or 0))),
+                    hsn_code=it.get("hsn_code"),
+                    gst_rate_bps=it.get("gst_rate_bps"),
+                    batch_no=it.get("batch_no"),
+                    expiry_date=it.get("expiry_date"),
+                )
+                for idx, it in enumerate(parsed.get("items") or [])
+                if isinstance(it, dict)
+            ]
             return OcrBillDraft(
                 invoice_no=parsed.get("invoice_no", "INV-8821"),
                 distributor_name=parsed.get("distributor_name", "Mahalaxmi Distributors"),
                 invoice_date=parsed.get("invoice_date", "2026-11-23"),
                 mode=req.mode or "kirana",
                 engine_mode="cloud",
-                items=[],
-                total_paise=int(parsed.get("total_paise", 0)),
+                items=parsed_items,
+                total_paise=int(parsed.get("total_paise") or sum(i.line_total_paise for i in parsed_items)),
                 delta_paise=0,
                 voice_note=None,
             )

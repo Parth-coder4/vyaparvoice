@@ -1,6 +1,6 @@
 from typing import Optional
 import aiosqlite
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from apps.api.app.core.database import get_db
@@ -13,12 +13,23 @@ from apps.api.app.services.auth_service import (
     OtpSendResponse,
     StoreProfile,
     StoreSetupRequest,
+    verify_token,
     verify_session_token,
     DEFAULT_STORE_ID,
 )
 
 router = APIRouter(tags=["auth", "store"])
 security = HTTPBearer(auto_error=False)
+
+
+def get_client_ip(request: Request) -> Optional[str]:
+    """Extracts client IP address considering proxy headers."""
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    if request.client:
+        return request.client.host
+    return None
 
 
 async def get_current_store_id(
@@ -32,8 +43,14 @@ async def get_current_store_id(
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
 
-    payload = verify_session_token(credentials.credentials)
-    store_id = payload.get("store_id") or payload.get("sub") or DEFAULT_STORE_ID
+    payload = verify_token(credentials.credentials)
+    store_id = payload.get("store_id") or payload.get("sub")
+    if not store_id:
+        raise VyaparAppException(
+            code="UNAUTHORIZED",
+            message="Invalid session token: missing store identification",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
     return store_id
 
 
@@ -44,15 +61,17 @@ async def get_current_store_id(
 )
 async def send_otp(
     req: OtpSendRequest,
+    request: Request,
     db: aiosqlite.Connection = Depends(get_db),
 ) -> OtpSendResponse:
     """
     E1: POST /api/v1/auth/otp/send
-    Public endpoint. Triggers WhatsApp or SMS OTP dispatch with 30s resend window.
-    Accepts demo OTP 1234 offline.
+    Public endpoint. Triggers WhatsApp or SMS OTP dispatch with 30s resend window
+    and database-persisted per-phone and per-IP rate limiting.
     """
+    client_ip = get_client_ip(request)
     service = AuthService(db)
-    return await service.send_otp(req)
+    return await service.send_otp(req, ip=client_ip)
 
 
 @router.post(
@@ -62,15 +81,36 @@ async def send_otp(
 )
 async def verify_auth(
     req: AuthVerifyRequest,
+    request: Request,
     db: aiosqlite.Connection = Depends(get_db),
 ) -> AuthSessionResponse:
     """
     E2: POST /api/v1/auth/verify
-    Public endpoint. Verifies demo OTP 1234 or offline counter PIN against SQLite stores.pin_hash.
-    Returns signed HMAC-SHA256 bearer session token.
+    Public endpoint. Verifies cryptographic OTP challenge or offline counter PIN
+    with slow salted scrypt hashing, device binding, and account lockout protection.
+    Returns signed PyJWT HS256 bearer session token.
+    """
+    client_ip = get_client_ip(request)
+    service = AuthService(db)
+    return await service.verify_auth(req, ip=client_ip)
+
+
+@router.post(
+    "/api/v1/auth/logout",
+    summary="E5: Logout and revoke active session tokens",
+)
+async def logout(
+    store_id: str = Depends(get_current_store_id),
+    db: aiosqlite.Connection = Depends(get_db),
+):
+    """
+    E5: POST /api/v1/auth/logout
+    Protected endpoint (bearer token). Bumps store token_version so existing tokens
+    issued for this store are invalidated immediately.
     """
     service = AuthService(db)
-    return await service.verify_auth(req)
+    await service.logout(store_id)
+    return {"success": True, "message": "Successfully logged out and revoked active tokens"}
 
 
 @router.post(
@@ -103,7 +143,7 @@ async def get_store_profile(
 ) -> StoreProfile:
     """
     E4: GET /api/v1/store/profile
-    Protected endpoint (bearer token). Returns current store profile.
+    Protected endpoint (bearer token). Returns current store profile strictly for caller store.
     """
     service = AuthService(db)
     return await service.get_store_profile(store_id)

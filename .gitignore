@@ -74,3 +74,9 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
+
+Gemini.md.txt
+plan_state.json
+design-reference/
+graphify-out/
+.ruff_cache/

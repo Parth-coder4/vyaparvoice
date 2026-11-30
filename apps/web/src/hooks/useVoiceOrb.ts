@@ -4,9 +4,13 @@ import * as React from "react";
 import { useMicVAD } from "@ricky0123/vad-react";
 import { usePosStore, type StoreMode } from "@/store/posStore";
 import { apiClient } from "@/lib/apiClient";
+import { dexieDb, getCachedCustomers } from "@/lib/dexieDb";
+import { MASTER_SEED_SKUS } from "@/lib/fuzzyCatalog";
+import { parseOfflineTranscript } from "@/lib/offlineVoiceParser";
 
 export interface VoiceLineDelta {
   action: "add" | "update" | "remove" | "undo";
+  mode?: "set" | "increment";
   sku_id: string;
   sku_name: string;
   qty_input: number;
@@ -46,6 +50,7 @@ export interface SaltSubstituteOption {
   strips_in_stock: number;
   mrp_paise: number;
   prompt_hi: string;
+  requires_prescription_confirmation?: boolean;
 }
 
 export interface VoiceParseResponse {
@@ -66,9 +71,19 @@ export interface VoiceTtsResponse {
   fallback_browser_tts: boolean;
 }
 
+export interface VoiceRepriceResponse {
+  sku_id: string;
+  qty_input: number;
+  unit_input: string;
+  qty_base: number;
+  base_unit: string;
+  unit_price_paise: number;
+  line_total_paise: number;
+}
+
 export interface UseVoiceOrbOptions {
   mode?: StoreMode;
-  onParsed?: (response: VoiceParseResponse) => void;
+  onParsed?: (response: VoiceParseResponse) => void | Promise<void>;
   onError?: (error: Error) => void;
 }
 
@@ -94,12 +109,13 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
 
   const activeAudioRef = React.useRef<HTMLAudioElement | null>(null);
   const recognitionRef = React.useRef<any>(null);
+  const finalDispatchedRef = React.useRef<boolean>(false);
+  const latestTranscriptRef = React.useRef<string>("");
+  const [speechLang, setSpeechLang] = React.useState<"en-IN" | "hi-IN">("en-IN");
 
-  // Sync with store's offlineMode toggle
+  // Sync with store's offlineMode toggle bidirectionally
   React.useEffect(() => {
-    if (offlineMode) {
-      setEngineMode("offline_fallback");
-    }
+    setEngineMode(offlineMode ? "offline_fallback" : "cloud");
   }, [offlineMode]);
 
   /**
@@ -196,163 +212,34 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
   );
 
   /**
-   * Fallback deterministic fixture generator when offline or network fails
+   * Local deterministic Hinglish + Phonetic offline parser (Zero external API)
    */
   const getOfflineFallbackResponse = React.useCallback(
-    (transcriptText: string, mode: StoreMode): VoiceParseResponse => {
-      const lower = transcriptText.toLowerCase();
-
-      // Undo command
-      if (lower.includes("undo") || lower.includes("hatao") || lower.includes("cancel")) {
-        return {
-          normalized_transcript: transcriptText,
-          latency_ms: 110,
-          engine_mode: "offline_fallback",
-          deltas: [
-            {
-              action: "undo",
-              sku_id: "UNDO_LAST",
-              sku_name: "Last Added Item",
-              qty_input: 1,
-              unit_input: "pcs",
-              qty_base: 1,
-              base_unit: "pcs",
-              unit_price_paise: 0,
-              line_total_paise: 0,
-              confidence: 0.99,
-            },
-          ],
-          tts_reply_hi: "Pichhla item cart se hata diya gaya hai.",
-        };
+    async (
+      transcriptText: string,
+      mode: StoreMode,
+      cartSnapshot?: any[]
+    ): Promise<VoiceParseResponse> => {
+      let catalog = MASTER_SEED_SKUS;
+      let knownCustomers: string[] = [];
+      try {
+        const cachedSkus = await dexieDb.skus.toArray();
+        if (cachedSkus && cachedSkus.length > 0) {
+          catalog = cachedSkus;
+        }
+        const cachedCust = await getCachedCustomers();
+        if (cachedCust && cachedCust.length > 0) {
+          knownCustomers = cachedCust.map((c) => c.name);
+        }
+      } catch {
+        // Dexie may be uninitialized in SSR or unit tests
       }
 
-      if (mode === "medical" || lower.includes("augmentin") || lower.includes("dolo")) {
-        return {
-          normalized_transcript: transcriptText || "Augmentin 625 Duo 4 goli aur Dolo 650 ek strip",
-          latency_ms: 142,
-          engine_mode: "offline_fallback",
-          deltas: [
-            {
-              action: "add",
-              sku_id: "SKU-MED-AUG-625",
-              sku_name: "Augmentin 625 Duo",
-              qty_input: 4,
-              unit_input: "tab",
-              qty_base: 4,
-              base_unit: "tab",
-              unit_price_paise: 2040,
-              line_total_paise: 8160,
-              batch_no: "AUG-2409",
-              expiry_date: "08/27",
-              schedule_class: "H",
-              remaining_base_qty: 6,
-              confidence: 0.95,
-            },
-          ],
-          salt_substitute: {
-            requested_sku: "Dolo 650",
-            salt_name: "Paracetamol 650mg",
-            substitute_sku_id: "SKU-MED-CALPOL-650",
-            substitute_name: "Calpol 650",
-            strips_in_stock: 12,
-            mrp_paise: 3200,
-            prompt_hi:
-              "Dolo 650 stock mein nahi hai. Kya same salt Calpol 650 (12 strip stock mein) add karein?",
-          },
-          payment_mode: "cash",
-          tts_reply_hi:
-            "Augmentin 625 Duo 4 goli Schedule H batch AUG-2409 add kiya. Dolo 650 OOS hai, Calpol 650 ke 12 strip uplabdh hain.",
-        };
-      }
-
-      if (mode === "electrical" || lower.includes("finolex") || lower.includes("havells")) {
-        return {
-          normalized_transcript:
-            transcriptText || "Finolex 2.5mm wire pandrah meter kaat do aur Havells MCB",
-          latency_ms: 135,
-          engine_mode: "offline_fallback",
-          deltas: [
-            {
-              action: "add",
-              sku_id: "SKU-ELE-FIN-25",
-              sku_name: "Finolex 2.5mm FR Wire (Red)",
-              qty_input: 15,
-              unit_input: "m",
-              qty_base: 15,
-              base_unit: "m",
-              unit_price_paise: 4500,
-              line_total_paise: 67500,
-              warranty_months: 24,
-              remaining_base_qty: 75,
-              confidence: 0.94,
-            },
-          ],
-          clarification: {
-            prompt_hi:
-              "Havells MCB: 16 Amp ya 32 Amp? Kaunsa rating chahiye?",
-            confidence: 0.78,
-            options: [
-              {
-                sku_id: "SKU-ELE-HAV-MCB-16A",
-                label: "16 Amp (Solah)",
-                rating: "16A",
-                mrp_paise: 18500,
-                in_stock: true,
-              },
-              {
-                sku_id: "SKU-ELE-HAV-MCB-32A",
-                label: "32 Amp (Battis)",
-                rating: "32A",
-                mrp_paise: 22000,
-                in_stock: true,
-              },
-            ],
-          },
-          payment_mode: "cash",
-          tts_reply_hi:
-            "Finolex 2.5mm wire 15 meter add kiya, 75 meter coil mein baaki hai. Havells MCB 16 Amp ya 32 Amp?",
-        };
-      }
-
-      // Default Kirana
-      return {
-        normalized_transcript:
-          transcriptText || "20 wala nariyal tel, paav chini, Raju ke khate mein",
-        latency_ms: 128,
-        engine_mode: "offline_fallback",
-        deltas: [
-          {
-            action: "add",
-            sku_id: "SKU-KIR-COCONUT-20",
-            sku_name: "Nariyal Tel (20 wala)",
-            qty_input: 1,
-            unit_input: "pkt",
-            qty_base: 1,
-            base_unit: "pkt",
-            unit_price_paise: 2000,
-            line_total_paise: 2000,
-            confidence: 0.96,
-            remaining_base_qty: 48,
-          },
-          {
-            action: "add",
-            sku_id: "SKU-KIR-SUGAR-PAAV",
-            sku_name: "Chini Loose",
-            qty_input: 0.25,
-            unit_input: "kg",
-            qty_base: 250,
-            base_unit: "g",
-            unit_price_paise: 29600,
-            line_total_paise: 7400,
-            confidence: 0.94,
-            remaining_base_qty: 38500,
-          },
-        ],
-        customer_name: "Raju Sharma",
-        payment_mode: "udhaar",
-        tts_reply_hi:
-          "Raju Sharma ke khate mein chauranve rupaye darj kar diye gaye hain.",
-      };
+      return parseOfflineTranscript(transcriptText, mode, {
+        catalog,
+        knownCustomers,
+        cartSnapshot,
+      });
     },
     []
   );
@@ -363,7 +250,7 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
   const parseTranscript = React.useCallback(
     async (
       transcriptText: string,
-      cartSnapshot: any[] = []
+      cartSnapshot?: any[]
     ): Promise<VoiceParseResponse> => {
       if (!transcriptText.trim()) {
         const emptyResponse: VoiceParseResponse = {
@@ -375,15 +262,23 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
         return emptyResponse;
       }
 
-      setStoreTranscript(transcriptText);
+      const effectiveCartSnapshot =
+        cartSnapshot ?? (usePosStore.getState().cartsByMode[activeMode] || []);
 
-      // If already in offlineMode, return local deterministic fixture immediately
+      setStoreTranscript(transcriptText);
+      setError(null);
+
+      // If already in offlineMode, run local deterministic Hinglish/phonetic parser immediately
       if (offlineMode) {
-        const offlineResult = getOfflineFallbackResponse(transcriptText, activeMode);
+        const offlineResult = await getOfflineFallbackResponse(
+          transcriptText,
+          activeMode,
+          effectiveCartSnapshot
+        );
         setLastResponse(offlineResult);
         setLatencyMs(offlineResult.latency_ms);
         setEngineMode("offline_fallback");
-        options.onParsed?.(offlineResult);
+        await options.onParsed?.(offlineResult);
         if (offlineResult.tts_reply_hi) {
           speakNative(offlineResult.tts_reply_hi);
         }
@@ -396,7 +291,7 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
           {
             mode: activeMode,
             transcript: transcriptText,
-            cart_snapshot: cartSnapshot,
+            cart_snapshot: effectiveCartSnapshot,
           }
         );
 
@@ -411,7 +306,7 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
           });
         }
 
-        options.onParsed?.(data);
+        await options.onParsed?.(data);
 
         // Speak reply if present
         if (data.tts_reply_hi) {
@@ -420,17 +315,21 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
 
         return data;
       } catch (err: any) {
-        // Fallback to deterministic offline fixture
-        const fallback = getOfflineFallbackResponse(transcriptText, activeMode);
+        // Fallback to deterministic local parser
+        const fallback = await getOfflineFallbackResponse(
+          transcriptText,
+          activeMode,
+          effectiveCartSnapshot
+        );
         setLastResponse(fallback);
         setLatencyMs(fallback.latency_ms);
         setEngineMode("offline_fallback");
         setError(err?.message || "Voice parse degraded to offline edge");
         toastOffline({
-          message: "Network unavailable - Offline SQLite Edge active",
+          message: "Network unavailable - Local Offline Parser active",
         });
 
-        options.onParsed?.(fallback);
+        await options.onParsed?.(fallback);
         if (fallback.tts_reply_hi) {
           speakNative(fallback.tts_reply_hi);
         }
@@ -477,78 +376,144 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
   });
 
   /**
-   * Web Speech API fallback for browsers where VAD isn't active
+   * Browser SpeechRecognition (hi-IN supports Hindi + Hinglish)
    */
-  const startWebSpeechFallback = React.useCallback(() => {
+  const startSpeechRecognition = React.useCallback(() => {
     if (typeof window === "undefined") return;
 
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
+      const msg = "Voice dictation unsupported in this browser — type your command below.";
+      setError(msg);
+      usePosStore.getState().addToast({
+        type: "info",
+        title: "Use Typing Input",
+        message: msg,
+      });
+      setStoreListening(false);
       return;
     }
 
     try {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch {}
+      }
+
       const recognition = new SpeechRecognition();
-      recognition.lang = "hi-IN";
+      recognition.lang = speechLang;
       recognition.interimResults = true;
       recognition.continuous = false;
+      recognition.maxAlternatives = 1;
+      finalDispatchedRef.current = false;
+      latestTranscriptRef.current = "";
 
       recognition.onstart = () => {
         stopSpeaking(); // Barge-in
+        setError(null);
         setStoreListening(true);
       };
 
       recognition.onresult = (event: any) => {
-        const text = Array.from(event.results)
-          .map((r: any) => r[0].transcript)
-          .join(" ");
+        const results = Array.from(event.results || []);
+        const text = results
+          .map((r: any) => r?.[0]?.transcript || "")
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        latestTranscriptRef.current = text;
         setStoreTranscript(text);
 
-        if (event.results[0]?.isFinal) {
+        const lastResult: any = results[results.length - 1];
+        if (lastResult?.isFinal && text && !finalDispatchedRef.current) {
+          finalDispatchedRef.current = true;
           parseTranscript(text);
         }
       };
 
-      recognition.onerror = () => {
+      recognition.onerror = (event: any) => {
+        const errCode = event?.error || "unknown";
         setStoreListening(false);
+        if (errCode === "aborted") return;
+
+        const msg =
+          errCode === "not-allowed" || errCode === "service-not-allowed"
+            ? "Microphone permission denied — type your command below."
+            : errCode === "network"
+            ? "Browser speech needs internet — type your command below (Offline parser ready)."
+            : errCode === "no-speech"
+            ? "No speech detected. Try again or type below."
+            : `Voice error (${errCode}) — type your command below.`;
+
+        setError(msg);
+        usePosStore.getState().addToast({
+          type: "info",
+          title: "Voice Input",
+          message: msg,
+        });
       };
 
       recognition.onend = () => {
         setStoreListening(false);
+        if (latestTranscriptRef.current && !finalDispatchedRef.current) {
+          finalDispatchedRef.current = true;
+          parseTranscript(latestTranscriptRef.current);
+        }
       };
 
       recognitionRef.current = recognition;
       recognition.start();
     } catch {
       setStoreListening(false);
+      setError("Could not start microphone — type your command below.");
     }
-  }, [parseTranscript, setStoreListening, setStoreTranscript, stopSpeaking]);
+  }, [parseTranscript, setStoreListening, setStoreTranscript, speechLang, stopSpeaking]);
+
+  const vadRef = React.useRef<any>(null);
+  vadRef.current = vad;
+
+  const stopSpeakingRef = React.useRef(stopSpeaking);
+  stopSpeakingRef.current = stopSpeaking;
+
+  // Clean up active recognition / VAD / TTS ONLY on actual unmount
+  React.useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch {}
+        recognitionRef.current = null;
+      }
+      if (vadRef.current && typeof vadRef.current.pause === "function") {
+        try {
+          vadRef.current.pause();
+        } catch {}
+      }
+      stopSpeakingRef.current();
+    };
+  }, []);
 
   const toggleListening = React.useCallback(() => {
     if (isStoreListening) {
       if (vad && typeof vad.pause === "function") {
-        vad.pause();
+        try {
+          vad.pause();
+        } catch {}
       }
       if (recognitionRef.current) {
-        recognitionRef.current.stop();
+        try {
+          recognitionRef.current.stop();
+        } catch {}
       }
       setStoreListening(false);
     } else {
       stopSpeaking(); // Barge-in
-      if (vad && !vad.errored && typeof vad.start === "function") {
-        try {
-          vad.start();
-          setStoreListening(true);
-        } catch {
-          startWebSpeechFallback();
-        }
-      } else {
-        startWebSpeechFallback();
-      }
+      startSpeechRecognition();
     }
-  }, [isStoreListening, setStoreListening, startWebSpeechFallback, stopSpeaking, vad]);
+  }, [isStoreListening, setStoreListening, startSpeechRecognition, stopSpeaking, vad]);
 
   return {
     isListening: isStoreListening,
@@ -569,5 +534,7 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
     clarification: lastResponse?.clarification || null,
     saltSubstitute: lastResponse?.salt_substitute || null,
     error,
+    speechLang,
+    setSpeechLang,
   };
 }

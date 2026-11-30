@@ -11,22 +11,78 @@ import { ManualStockSheet } from "@/components/stock/ManualStockSheet";
 import { usePosStore, type StoreMode } from "@/store/posStore";
 import { useAuthStore } from "@/store/authStore";
 import { apiClient } from "@/lib/apiClient";
+import { dexieDb, incrementLocalStock, savePendingMutation } from "@/lib/dexieDb";
+import { MASTER_SEED_SKUS, calculateBaseUnits } from "@/lib/fuzzyCatalog";
+import { parseRestockTranscript } from "@/lib/offlineVoiceParser";
+import { useVoiceOrb } from "@/hooks/useVoiceOrb";
+import { triggerAutoSync } from "@/lib/syncQueue";
 import { cn } from "@/lib/utils";
 
 export type IntakeMode = "voice" | "ocr" | "barcode";
 
 export default function StockIntakePage() {
-  const { activeMode, addToast, setActiveTab } = usePosStore();
+  const { activeMode, addToast, setActiveTab, offlineMode } = usePosStore();
   const { storeProfile, shopName, counterLabel, deviceKey } = useAuthStore();
 
   const [intakeMode, setIntakeMode] = React.useState<IntakeMode>("ocr");
   const [isManualSheetOpen, setIsManualSheetOpen] = React.useState(false);
+  const [manualInitialBarcode, setManualInitialBarcode] = React.useState<string>("");
 
   // Voice restock state
   const [voiceRestockTranscript, setVoiceRestockTranscript] = React.useState(
     "Augmentin 625 Duo 5 strip restock karo"
   );
   const [isVoiceSubmitting, setIsVoiceSubmitting] = React.useState(false);
+  const [storeCatalog, setStoreCatalog] = React.useState(MASTER_SEED_SKUS);
+
+  React.useEffect(() => {
+    let mounted = true;
+    async function loadCatalog() {
+      try {
+        const cached = await dexieDb.skus.toArray();
+        if (mounted && cached && cached.length > 0) {
+          setStoreCatalog(cached);
+        }
+      } catch {}
+      try {
+        const res = await apiClient.get<{ items: typeof MASTER_SEED_SKUS }>("/api/v1/catalog/skus");
+        if (mounted && res.data?.items && res.data.items.length > 0) {
+          setStoreCatalog(res.data.items);
+        }
+      } catch {}
+    }
+    loadCatalog();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const parsedVoicePreview = React.useMemo(
+    () => parseRestockTranscript(voiceRestockTranscript, activeMode, storeCatalog),
+    [voiceRestockTranscript, activeMode, storeCatalog]
+  );
+
+  const {
+    isListening: isVoiceListening,
+    transcript: liveVoiceTranscript,
+    toggleListening: toggleVoiceListening,
+    error: voiceError,
+  } = useVoiceOrb({
+    mode: activeMode,
+    onParsed: (res) => {
+      if (res.normalized_transcript) {
+        setVoiceRestockTranscript(res.normalized_transcript);
+        setIntakeMode("voice");
+      }
+    },
+  });
+
+  React.useEffect(() => {
+    if (liveVoiceTranscript && isVoiceListening) {
+      setVoiceRestockTranscript(liveVoiceTranscript);
+      setIntakeMode("voice");
+    }
+  }, [liveVoiceTranscript, isVoiceListening]);
 
   React.useEffect(() => {
     setActiveTab("stock");
@@ -36,38 +92,88 @@ export default function StockIntakePage() {
   const handleCommitVoiceRestock = async () => {
     setIsVoiceSubmitting(true);
     try {
+      const parsed = parseRestockTranscript(voiceRestockTranscript, activeMode, storeCatalog);
+      if (!parsed.matched || !parsed.sku_id) {
+        addToast({
+          type: "error",
+          title: "SKU Not Matched",
+          message: `Could not match "${voiceRestockTranscript}" to any inventory SKU. Try typing the exact item name & qty or use + Manual Stock.`,
+          duration: 4500,
+        });
+        return;
+      }
+
       const payload = {
         source: "voice",
-        mode: activeMode,
+        mode: parsed.sku_mode || activeMode,
         distributor_name: "Voice Restock Engine",
         items: [
           {
-            sku_id: activeMode === "medical" ? "SKU-MED-003" : activeMode === "electrical" ? "SKU-ELE-002" : "SKU-KIR-004",
-            sku_name: activeMode === "medical" ? "Augmentin 625 Duo" : activeMode === "electrical" ? "Havells 16A MCB" : "Sarso Tel 1L Poly Pouch",
-            qty: activeMode === "medical" ? 5 : activeMode === "electrical" ? 10 : 2,
-            unit: activeMode === "medical" ? "strip" : activeMode === "electrical" ? "pcs" : "peti",
-            pack_unit: activeMode === "medical" ? "strip" : activeMode === "electrical" ? "pcs" : "peti",
-            batch_no: "BAT-VOICE-01",
+            sku_id: parsed.sku_id,
+            sku_name: parsed.sku_name,
+            qty: parsed.qty,
+            unit: parsed.unit,
+            pack_unit: parsed.pack_unit,
+            batch_no: `BAT-VC-${Date.now().toString().slice(-4)}`,
+            ...(parsed.expiry_date ? { expiry_date: parsed.expiry_date } : {}),
           },
         ],
       };
 
-      const res = await apiClient.post<any>("/api/v1/stock/intake/commit", payload);
+      const targetItem = payload.items[0];
+      const matchedSku = storeCatalog.find((s) => s.sku_id === targetItem.sku_id);
+      const baseQty = matchedSku
+        ? calculateBaseUnits({
+            qty: targetItem.qty,
+            unit: targetItem.unit,
+            packUnit: matchedSku.pack_unit || targetItem.pack_unit,
+            packSize: matchedSku.pack_size || 1,
+            baseUnit: matchedSku.base_unit,
+          }).baseQty
+        : targetItem.qty;
 
-      addToast({
-        type: "ocr",
-        title: "Voice Restock Committed",
-        message: `STOCK_IN_VOICE: ${payload.items[0].qty} ${payload.items[0].unit} ${payload.items[0].sku_name} committed to Ledger`,
-        duration: 4500,
-      });
-    } catch {
-      // Deterministic offline fallback
-      addToast({
-        type: "ocr",
-        title: "Voice Restock Committed",
-        message: `STOCK_IN_VOICE: 5 strip Augmentin 625 Duo committed to Ledger (Edge Fallback)`,
-        duration: 4500,
-      });
+      try {
+        const res = await apiClient.post<any>("/api/v1/stock/intake/commit", payload);
+
+        await incrementLocalStock([
+          {
+            sku_id: targetItem.sku_id,
+            qty: baseQty,
+            batch_no: targetItem.batch_no,
+            expiry_date: parsed.expiry_date,
+          },
+        ]);
+
+        addToast({
+          type: "ocr",
+          title: "Voice Restock Committed",
+          message: `STOCK_IN_VOICE: ${payload.items[0].qty} ${payload.items[0].unit} ${payload.items[0].sku_name} committed to Ledger`,
+          duration: 4500,
+        });
+      } catch {
+        // Hybrid offline fallback: save to local Dexie and queue mutation for auto-sync
+        await incrementLocalStock([
+          {
+            sku_id: targetItem.sku_id,
+            qty: baseQty,
+            batch_no: targetItem.batch_no,
+            expiry_date: parsed.expiry_date,
+          },
+        ]);
+        await savePendingMutation({
+          type: "stock_intake",
+          endpoint: "/api/v1/stock/intake/commit",
+          payload,
+        });
+        triggerAutoSync(300);
+
+        addToast({
+          type: "offline",
+          title: "Voice Restock Saved Offline",
+          message: `STOCK_IN_VOICE: ${payload.items[0].qty} ${payload.items[0].unit} ${payload.items[0].sku_name} saved offline. Will sync with server when online.`,
+          duration: 4500,
+        });
+      }
     } finally {
       setIsVoiceSubmitting(false);
     }
@@ -90,6 +196,15 @@ export default function StockIntakePage() {
       {/* Main Content Area with pb-40 clearance above Voice Orb dock and bottom nav */}
       <main className="flex-1 flex flex-col relative w-full pt-20 pb-40 px-3 sm:px-6 max-w-lg mx-auto">
         <div className="flex flex-col w-full space-y-4">
+          {offlineMode && (
+            <div
+              role="status"
+              data-testid="stock-offline-banner"
+              className="p-2.5 rounded-xl bg-primary/10 border border-primary/30 text-primary font-mono text-xs font-bold text-center"
+            >
+              Hybrid Edge Mode Active — Stock intakes and product verifications are saved offline and will automatically sync with online server.
+            </div>
+          )}
           {/* Segmented Intake Control Switcher + Compact Manual Button */}
           {/* Constrained on 390px viewports so + Manual Stock never wraps */}
           <div className="flex items-center gap-2 w-full">
@@ -177,7 +292,7 @@ export default function StockIntakePage() {
               id="btn-open-manual-stock"
               aria-label="Open manual stock entry sheet"
               onClick={() => setIsManualSheetOpen(true)}
-              className="h-10 px-3 rounded-xl border border-primary/40 bg-surface-container-lowest text-primary hover:bg-primary hover:text-on-primary font-label-caps text-label-caps font-bold flex items-center gap-1 shadow-sm transition-all shrink-0 whitespace-nowrap min-h-[40px]"
+              className="h-10 px-3 rounded-xl border border-primary/40 bg-surface-container-lowest text-primary hover:bg-primary hover:text-white font-label-caps text-label-caps font-bold flex items-center gap-1 shadow-sm transition-all shrink-0 whitespace-nowrap min-h-[40px]"
             >
               <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
@@ -189,7 +304,14 @@ export default function StockIntakePage() {
           {/* Mode View Content */}
           {intakeMode === "ocr" && <OcrBillReviewer />}
 
-          {intakeMode === "barcode" && <BarcodeScannerPanel />}
+          {intakeMode === "barcode" && (
+            <BarcodeScannerPanel
+              onAddNewSkuWithBarcode={(code) => {
+                setManualInitialBarcode(code);
+                setIsManualSheetOpen(true);
+              }}
+            />
+          )}
 
           {intakeMode === "voice" && (
             <div className="space-y-4">
@@ -225,6 +347,15 @@ export default function StockIntakePage() {
                     placeholder="e.g. 'Augmentin 625 Duo 5 strip restock karo'"
                     className="w-full px-3 py-2 rounded-lg bg-surface-container-lowest border border-outline-variant text-body-sm text-on-surface"
                   />
+                  {parsedVoicePreview.matched ? (
+                    <div className="text-xs font-mono text-secondary font-semibold pt-1">
+                      {`Matched: ${parsedVoicePreview.sku_name} • +${parsedVoicePreview.qty} ${parsedVoicePreview.unit}`}
+                    </div>
+                  ) : (
+                    <div className="text-xs font-mono text-error font-semibold pt-1">
+                      No matching SKU found — enter a valid item name and quantity.
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -258,9 +389,10 @@ export default function StockIntakePage() {
 
                 <button
                   type="button"
-                  disabled={isVoiceSubmitting}
+                  disabled={isVoiceSubmitting || offlineMode}
+                  title={offlineMode ? "Disabled while offline" : undefined}
                   onClick={handleCommitVoiceRestock}
-                  className="w-full h-12 rounded-xl bg-secondary text-on-secondary font-headline-md text-body-md font-bold flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all hover:bg-secondary-container hover:text-on-secondary-container disabled:opacity-50 min-h-[44px]"
+                  className="w-full h-12 rounded-xl bg-secondary text-white font-headline-md text-body-md font-bold flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all hover:bg-secondary-container hover:text-on-secondary-container disabled:opacity-50 min-h-[44px]"
                 >
                   {isVoiceSubmitting ? (
                     <span className="flex items-center gap-2">
@@ -288,8 +420,16 @@ export default function StockIntakePage() {
       {/* Voice Orb Dock (Fixed bottom-16 above bottom-0 nav) */}
       <VoiceOrbDock
         mode={activeMode}
+        isListening={isVoiceListening}
+        transcript={liveVoiceTranscript}
+        error={voiceError}
+        onToggleListening={toggleVoiceListening}
         onChipClick={(chip) => {
           setVoiceRestockTranscript(`${chip} restock karo`);
+          setIntakeMode("voice");
+        }}
+        onSubmitTranscript={(text) => {
+          setVoiceRestockTranscript(text);
           setIntakeMode("voice");
         }}
       />
@@ -300,8 +440,12 @@ export default function StockIntakePage() {
       {/* Polymorphic + Manual Stock Bottom Sheet Modal */}
       <ManualStockSheet
         open={isManualSheetOpen}
-        onClose={() => setIsManualSheetOpen(false)}
+        onClose={() => {
+          setIsManualSheetOpen(false);
+          setManualInitialBarcode("");
+        }}
         initialMode={activeMode}
+        initialBarcode={manualInitialBarcode}
       />
     </div>
   );

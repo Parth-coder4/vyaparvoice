@@ -9,14 +9,24 @@ from apps.api.app.core.config import settings
 class SkuBatch(BaseModel):
     batch_id: str
     batch_no: str
-    expiry_date: str
+    expiry_date: Optional[str] = None
     qty_base: float
     mrp_paise: int
     distributor_name: Optional[str] = None
     returned_flag: bool = False
+    returned_qty: float = 0.0
 
 
 class SkuItem(BaseModel):
+    """
+    Catalog SKU item.
+
+    Pricing semantics: ``mrp_paise`` is the integer paise price for
+    ``price_basis_qty`` base units (default ``1``; e.g. ``29600`` paise per
+    ``1000`` g for loose sugar). Line total for ``qty_base`` base units is
+    ``round_half_up(qty_base * mrp_paise / price_basis_qty)``.
+    """
+
     sku_id: str
     mode: str
     name: str
@@ -27,6 +37,11 @@ class SkuItem(BaseModel):
     pack_unit: str
     pack_size: float = 1.0
     mrp_paise: int
+    price_basis_qty: int = Field(
+        default=1,
+        ge=1,
+        description="Number of base units that mrp_paise applies to (e.g. 1000 for 1000g/1kg loose sugar).",
+    )
     cost_paise: int
     gst_rate_bps: int = 0
     warranty_months: int = 0
@@ -34,6 +49,9 @@ class SkuItem(BaseModel):
     reorder_level: float = 0.0
     velocity_score: int = 0
     stock_base_qty: float = 0.0
+    strength: Optional[str] = None
+    dosage_form: Optional[str] = None
+    is_perishable: bool = False
     batches: List[SkuBatch] = Field(default_factory=list)
 
 
@@ -58,6 +76,13 @@ class KhataCustomer(BaseModel):
 
 
 class CatalogService:
+    """
+    Service for reading store-scoped catalog SKUs and batches.
+
+    Pricing semantics: ``skus.mrp_paise`` represents the price in paise for
+    ``skus.price_basis_qty`` base units (default 1).
+    """
+
     def __init__(self, db: aiosqlite.Connection):
         self.db = db
 
@@ -68,15 +93,17 @@ class CatalogService:
         store_id: Optional[str] = None,
     ) -> CatalogListResponse:
         """
-        Query SKUs from database with mode filtering and search text.
-        Returns CatalogListResponse populated with batches.
+        Query SKUs from database with mode filtering, search text, and optional store_id scoping.
+        Returns CatalogListResponse populated with batches (including price_basis_qty, strength,
+        dosage_form, is_perishable, and nullable expiry_date sorted after dated batches).
         """
         query = """
             SELECT 
                 s.id, s.mode, s.name, s.hinglish_aliases_json, s.salt_name,
                 s.schedule_class, s.base_unit, s.pack_unit, s.pack_size,
-                s.mrp_paise, s.cost_paise, s.gst_rate_bps, s.warranty_months,
-                s.barcode, s.reorder_level, s.velocity_score, s.stock_base_qty
+                s.mrp_paise, s.price_basis_qty, s.cost_paise, s.gst_rate_bps, s.warranty_months,
+                s.barcode, s.reorder_level, s.velocity_score, s.stock_base_qty,
+                s.strength, s.dosage_form, s.is_perishable
             FROM skus s
             WHERE 1=1
         """
@@ -116,10 +143,10 @@ class CatalogService:
         # Query batches for all found SKUs
         placeholders = ",".join("?" * len(sku_ids))
         batch_query = f"""
-            SELECT id, sku_id, batch_no, expiry_date, qty_base, mrp_paise, distributor_name, returned_flag
+            SELECT id, sku_id, batch_no, expiry_date, qty_base, mrp_paise, distributor_name, returned_flag, returned_qty
             FROM sku_batches
             WHERE sku_id IN ({placeholders})
-            ORDER BY expiry_date ASC
+            ORDER BY CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END ASC, expiry_date ASC
         """
         batch_cursor = await self.db.execute(batch_query, sku_ids)
         batch_rows = await batch_cursor.fetchall()
@@ -135,6 +162,7 @@ class CatalogService:
                     mrp_paise=int(b["mrp_paise"]),
                     distributor_name=b["distributor_name"],
                     returned_flag=bool(b["returned_flag"]),
+                    returned_qty=float(b["returned_qty"] or 0.0),
                 )
             )
 
@@ -158,6 +186,7 @@ class CatalogService:
                     pack_unit=r["pack_unit"],
                     pack_size=float(r["pack_size"]),
                     mrp_paise=int(r["mrp_paise"]),
+                    price_basis_qty=int(r["price_basis_qty"] or 1),
                     cost_paise=int(r["cost_paise"]),
                     gst_rate_bps=int(r["gst_rate_bps"]),
                     warranty_months=int(r["warranty_months"]),
@@ -165,6 +194,9 @@ class CatalogService:
                     reorder_level=float(r["reorder_level"]),
                     velocity_score=int(r["velocity_score"]),
                     stock_base_qty=float(r["stock_base_qty"]),
+                    strength=r["strength"],
+                    dosage_form=r["dosage_form"],
+                    is_perishable=bool(r["is_perishable"]),
                     batches=batches_by_sku.get(r["id"], []),
                 )
             )

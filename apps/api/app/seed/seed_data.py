@@ -1,9 +1,11 @@
 import hashlib
 import json
+import os
 import sqlite3
 from typing import Optional
 from apps.api.app.core.config import settings
 from apps.api.app.core.database import init_sqlite_sync_conn
+from apps.api.app.core.migrations import apply_migrations_sync
 
 DEFAULT_DEMO_DATE = "2026-11-23"
 STORE_1_ID = "STORE-001"
@@ -18,6 +20,11 @@ def hash_pin(pin: str) -> str:
     return hashlib.sha256(pin.encode("utf-8")).hexdigest()
 
 
+def compute_genesis_hash(store_id: str) -> str:
+    """Computes deterministic genesis prev_hash per store."""
+    return hashlib.sha256(f"GENESIS:{store_id}".encode("utf-8")).hexdigest()
+
+
 def compute_event_hash(prev_hash: str, event_id: str, event_type: str, payload_json: str, created_at: str) -> str:
     """Compute SHA-256 event hash matching ledger event verification."""
     raw = f"{prev_hash}|{event_id}|{event_type}|{payload_json}|{created_at}"
@@ -30,30 +37,31 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
     Khata customers (including Raju Sharma), batches, and genesis ledger events.
     Anchored to 2026-11-23. Idempotent.
     """
+    target_path = db_path or settings.SQLITE_DB_PATH
+    if force_reseed and os.path.exists(target_path):
+        for ext in ("", "-wal", "-shm"):
+            p = target_path + ext if ext else target_path
+            if os.path.exists(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
     conn = init_sqlite_sync_conn(db_path)
     try:
         # Initialize schema if tables don't exist
-        import os
         schema_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "models", "schema.sql")
         if os.path.exists(schema_path):
             with open(schema_path, "r", encoding="utf-8") as f:
                 conn.executescript(f.read())
 
+        apply_migrations_sync(conn)
+
         cur = conn.cursor()
         cur.execute("SELECT COUNT(*) FROM stores WHERE id = ?", (STORE_1_ID,))
         store_exists = cur.fetchone()[0] > 0
-        if store_exists and not force_reseed:
+        if store_exists:
             return
-
-        if force_reseed:
-            cur.execute("DELETE FROM sync_outbox")
-            cur.execute("DELETE FROM ledger_events")
-            cur.execute("DELETE FROM receipts")
-            cur.execute("DELETE FROM khata_customers")
-            cur.execute("DELETE FROM sku_batches")
-            cur.execute("DELETE FROM skus")
-            cur.execute("DELETE FROM otp_challenges")
-            cur.execute("DELETE FROM stores")
 
         ref_date = settings.DEMO_REFERENCE_DATE or DEFAULT_DEMO_DATE
         pin_hash_val = hash_pin(DEFAULT_OFFLINE_PIN)
@@ -115,6 +123,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "peti",
                 "pack_size": 24.0,
                 "mrp_paise": 2000,
+                "price_basis_qty": 1,
                 "cost_paise": 1600,
                 "gst_rate_bps": 500,
                 "warranty_months": 0,
@@ -122,6 +131,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 20.0,
                 "velocity_score": 85,
                 "stock_base_qty": 72.0,
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-KIR-01", "batch_no": "NT-2610", "expiry_date": "2027-10-31", "qty_base": 72.0, "mrp_paise": 2000, "distributor_name": "Mahalaxmi Distributors", "returned_flag": 0}
                 ]
@@ -136,16 +148,20 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "base_unit": "g",
                 "pack_unit": "kg",
                 "pack_size": 1000.0,
-                "mrp_paise": 44, # 44 paise per gram = Rs 44/kg
-                "cost_paise": 38,
+                "mrp_paise": 29600, # 29600 paise per 1000 g (Rs 296/kg)
+                "price_basis_qty": 1000,
+                "cost_paise": 25600,
                 "gst_rate_bps": 0,
                 "warranty_months": 0,
                 "barcode": "8901000000021",
                 "reorder_level": 10000.0, # 10 kg
                 "velocity_score": 98,
                 "stock_base_qty": 85000.0, # 85 kg
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
-                    {"id": "BAT-KIR-02", "batch_no": "CH-2611", "expiry_date": "2027-11-20", "qty_base": 85000.0, "mrp_paise": 44, "distributor_name": "Mahalaxmi Distributors", "returned_flag": 0}
+                    {"id": "BAT-KIR-02", "batch_no": "CH-2611", "expiry_date": "2027-11-20", "qty_base": 85000.0, "mrp_paise": 29600, "distributor_name": "Mahalaxmi Distributors", "returned_flag": 0}
                 ]
             },
             {
@@ -159,6 +175,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "peti",
                 "pack_size": 6.0,
                 "mrp_paise": 24500, # Rs 245
+                "price_basis_qty": 1,
                 "cost_paise": 21500,
                 "gst_rate_bps": 0,
                 "warranty_months": 0,
@@ -166,6 +183,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 10.0, # Low stock! (stock is 4 pkts)
                 "velocity_score": 90,
                 "stock_base_qty": 4.0,
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-KIR-03", "batch_no": "AA-2611A", "expiry_date": "2027-04-30", "qty_base": 4.0, "mrp_paise": 24500, "distributor_name": "Mahalaxmi Distributors", "returned_flag": 0}
                 ]
@@ -181,6 +201,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "peti",
                 "pack_size": 12.0, # peti = 12
                 "mrp_paise": 15500, # Rs 155
+                "price_basis_qty": 1,
                 "cost_paise": 13800,
                 "gst_rate_bps": 500,
                 "warranty_months": 0,
@@ -188,6 +209,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 24.0,
                 "velocity_score": 88,
                 "stock_base_qty": 36.0,
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-KIR-04", "batch_no": "ST-991", "expiry_date": "2027-09-30", "qty_base": 36.0, "mrp_paise": 15500, "distributor_name": "Mahalaxmi Distributors", "returned_flag": 0}
                 ]
@@ -203,6 +227,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "peti",
                 "pack_size": 24.0, # peti = 24
                 "mrp_paise": 1000, # Rs 10
+                "price_basis_qty": 1,
                 "cost_paise": 820,
                 "gst_rate_bps": 1800,
                 "warranty_months": 0,
@@ -210,6 +235,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 48.0,
                 "velocity_score": 95,
                 "stock_base_qty": 192.0,
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-KIR-05", "batch_no": "PG-2609", "expiry_date": "2027-05-31", "qty_base": 192.0, "mrp_paise": 1000, "distributor_name": "Mahalaxmi Distributors", "returned_flag": 0}
                 ]
@@ -225,6 +253,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "peti",
                 "pack_size": 25.0,
                 "mrp_paise": 2800,
+                "price_basis_qty": 1,
                 "cost_paise": 2400,
                 "gst_rate_bps": 0,
                 "warranty_months": 0,
@@ -232,6 +261,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 25.0,
                 "velocity_score": 92,
                 "stock_base_qty": 75.0,
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-KIR-06", "batch_no": "TS-2610", "expiry_date": "2028-10-31", "qty_base": 75.0, "mrp_paise": 2800, "distributor_name": "Mahalaxmi Distributors", "returned_flag": 0}
                 ]
@@ -247,6 +279,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "peti",
                 "pack_size": 20.0,
                 "mrp_paise": 14000,
+                "price_basis_qty": 1,
                 "cost_paise": 12200,
                 "gst_rate_bps": 500,
                 "warranty_months": 0,
@@ -254,6 +287,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 15.0,
                 "velocity_score": 84,
                 "stock_base_qty": 40.0,
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-KIR-07", "batch_no": "RL-2608", "expiry_date": "2027-08-31", "qty_base": 40.0, "mrp_paise": 14000, "distributor_name": "Mahalaxmi Distributors", "returned_flag": 0}
                 ]
@@ -269,6 +305,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "peti",
                 "pack_size": 96.0,
                 "mrp_paise": 1400,
+                "price_basis_qty": 1,
                 "cost_paise": 1200,
                 "gst_rate_bps": 1200,
                 "warranty_months": 0,
@@ -276,6 +313,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 50.0,
                 "velocity_score": 96,
                 "stock_base_qty": 120.0,
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-KIR-08", "batch_no": "MG-2611", "expiry_date": "2027-07-31", "qty_base": 120.0, "mrp_paise": 1400, "distributor_name": "Mahalaxmi Distributors", "returned_flag": 0}
                 ]
@@ -293,6 +333,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "strip",
                 "pack_size": 15.0,
                 "mrp_paise": 340, # Rs 34 per strip => ~Rs 3.40 / tab (Rs 340 paise)
+                "price_basis_qty": 1,
                 "cost_paise": 260,
                 "gst_rate_bps": 1200,
                 "warranty_months": 0,
@@ -300,6 +341,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 30.0,
                 "velocity_score": 99,
                 "stock_base_qty": 0.0, # OUT OF STOCK (C4 constraint)
+                "strength": "650mg",
+                "dosage_form": "tablet",
+                "is_perishable": 0,
                 "batches": []
             },
             {
@@ -313,6 +357,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "strip",
                 "pack_size": 10.0,
                 "mrp_paise": 320, # Rs 32 per strip => Rs 3.20 / tab (320 paise)
+                "price_basis_qty": 1,
                 "cost_paise": 240,
                 "gst_rate_bps": 1200,
                 "warranty_months": 0,
@@ -320,6 +365,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 150.0, # 15 strips = 150 tabs (stock is 120 tabs, low stock!)
                 "velocity_score": 94,
                 "stock_base_qty": 120.0, # 12 strips = 120 tabs in stock (C4 constraint)
+                "strength": "650mg",
+                "dosage_form": "tablet",
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-MED-02", "batch_no": "CAL-901", "expiry_date": "2027-10-31", "qty_base": 120.0, "mrp_paise": 320, "distributor_name": "Rajasthan Pharma Distributors", "returned_flag": 0}
                 ]
@@ -334,7 +382,8 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "base_unit": "tab",
                 "pack_unit": "strip",
                 "pack_size": 10.0,
-                "mrp_paise": 2045, # ~Rs 204.50 per strip => ~Rs 20.45 / tab (2045 paise)
+                "mrp_paise": 2010, # Rs 20.10 / tab (2010 paise)
+                "price_basis_qty": 1,
                 "cost_paise": 1650,
                 "gst_rate_bps": 1200,
                 "warranty_months": 0,
@@ -342,8 +391,11 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 20.0,
                 "velocity_score": 87,
                 "stock_base_qty": 40.0, # 4 strips = 40 tabs
+                "strength": "625mg",
+                "dosage_form": "tablet",
+                "is_perishable": 0,
                 "batches": [
-                    {"id": "BAT-MED-03", "batch_no": "AUG-2409", "expiry_date": "2027-08-31", "qty_base": 40.0, "mrp_paise": 2045, "distributor_name": "Rajasthan Pharma Distributors", "returned_flag": 0}
+                    {"id": "BAT-MED-03", "batch_no": "AUG-2409", "expiry_date": "2027-08-31", "qty_base": 40.0, "mrp_paise": 2010, "distributor_name": "Rajasthan Pharma Distributors", "returned_flag": 0}
                 ]
             },
             {
@@ -357,6 +409,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "strip",
                 "pack_size": 5.0,
                 "mrp_paise": 2400, # Rs 120 per strip => Rs 24.00 / tab (2400 paise)
+                "price_basis_qty": 1,
                 "cost_paise": 1900,
                 "gst_rate_bps": 1200,
                 "warranty_months": 0,
@@ -364,6 +417,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 15.0,
                 "velocity_score": 82,
                 "stock_base_qty": 25.0,
+                "strength": "500mg",
+                "dosage_form": "tablet",
+                "is_perishable": 0,
                 "batches": [
                     # Exp 2026-12-11 -> Exactly 18 days from 2026-11-23!
                     {"id": "BAT-MED-04", "batch_no": "AZ-42", "expiry_date": "2026-12-11", "qty_base": 25.0, "mrp_paise": 2400, "distributor_name": "Rajasthan Pharma Distributors", "returned_flag": 0}
@@ -380,6 +436,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "strip",
                 "pack_size": 10.0,
                 "mrp_paise": 850, # Rs 85 per strip => Rs 8.50 / tab (850 paise)
+                "price_basis_qty": 1,
                 "cost_paise": 680,
                 "gst_rate_bps": 1200,
                 "warranty_months": 0,
@@ -387,6 +444,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 20.0,
                 "velocity_score": 79,
                 "stock_base_qty": 50.0,
+                "strength": "250mg",
+                "dosage_form": "dispersible_tablet",
+                "is_perishable": 0,
                 "batches": [
                     # Exp 2026-12-19 -> Exactly 26 days from 2026-11-23!
                     {"id": "BAT-MED-05", "batch_no": "AMX-11", "expiry_date": "2026-12-19", "qty_base": 50.0, "mrp_paise": 850, "distributor_name": "Rajasthan Pharma Distributors", "returned_flag": 0}
@@ -403,6 +463,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "strip",
                 "pack_size": 20.0,
                 "mrp_paise": 250,
+                "price_basis_qty": 1,
                 "cost_paise": 195,
                 "gst_rate_bps": 1200,
                 "warranty_months": 0,
@@ -410,6 +471,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 40.0,
                 "velocity_score": 91,
                 "stock_base_qty": 80.0,
+                "strength": "400mg+325mg",
+                "dosage_form": "tablet",
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-MED-06", "batch_no": "CB-881", "expiry_date": "2027-11-30", "qty_base": 80.0, "mrp_paise": 250, "distributor_name": "Rajasthan Pharma Distributors", "returned_flag": 0}
                 ]
@@ -425,6 +489,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "strip",
                 "pack_size": 15.0,
                 "mrp_paise": 1050,
+                "price_basis_qty": 1,
                 "cost_paise": 820,
                 "gst_rate_bps": 1200,
                 "warranty_months": 0,
@@ -432,6 +497,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 30.0,
                 "velocity_score": 89,
                 "stock_base_qty": 60.0,
+                "strength": "40mg",
+                "dosage_form": "tablet",
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-MED-07", "batch_no": "PAN-712", "expiry_date": "2027-09-30", "qty_base": 60.0, "mrp_paise": 1050, "distributor_name": "Rajasthan Pharma Distributors", "returned_flag": 0}
                 ]
@@ -447,6 +515,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "strip",
                 "pack_size": 10.0,
                 "mrp_paise": 220,
+                "price_basis_qty": 1,
                 "cost_paise": 150,
                 "gst_rate_bps": 1200,
                 "warranty_months": 0,
@@ -454,6 +523,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 20.0,
                 "velocity_score": 86,
                 "stock_base_qty": 70.0,
+                "strength": "10mg",
+                "dosage_form": "tablet",
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-MED-08", "batch_no": "CET-332", "expiry_date": "2027-12-31", "qty_base": 70.0, "mrp_paise": 220, "distributor_name": "Rajasthan Pharma Distributors", "returned_flag": 0}
                 ]
@@ -470,7 +542,8 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "base_unit": "m", # base unit meter
                 "pack_unit": "coil",
                 "pack_size": 90.0, # 90m coil
-                "mrp_paise": 3800, # Rs 38 per meter (3800 paise) => Rs 3420 / coil
+                "mrp_paise": 3600, # Rs 36 per meter (3600 paise) => Rs 3240 / coil
+                "price_basis_qty": 1,
                 "cost_paise": 3100,
                 "gst_rate_bps": 1800,
                 "warranty_months": 24, # 24 months warranty
@@ -478,8 +551,11 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 180.0,
                 "velocity_score": 89,
                 "stock_base_qty": 450.0, # 5 coils = 450 meters
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
-                    {"id": "BAT-ELE-01", "batch_no": "FN-2610", "expiry_date": "2031-10-31", "qty_base": 450.0, "mrp_paise": 3800, "distributor_name": "Jaipur Electrical Agency", "returned_flag": 0}
+                    {"id": "BAT-ELE-01", "batch_no": "FN-2610", "expiry_date": "2031-10-31", "qty_base": 450.0, "mrp_paise": 3600, "distributor_name": "Jaipur Electrical Agency", "returned_flag": 0}
                 ]
             },
             {
@@ -493,6 +569,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "pcs",
                 "pack_size": 1.0,
                 "mrp_paise": 19500, # Rs 195
+                "price_basis_qty": 1,
                 "cost_paise": 15500,
                 "gst_rate_bps": 1800,
                 "warranty_months": 24,
@@ -500,6 +577,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 8.0, # Low stock (stock is 2 pcs)
                 "velocity_score": 85,
                 "stock_base_qty": 2.0,
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-ELE-02", "batch_no": "HV-16A-26", "expiry_date": "2031-12-31", "qty_base": 2.0, "mrp_paise": 19500, "distributor_name": "Jaipur Electrical Agency", "returned_flag": 0}
                 ]
@@ -515,6 +595,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "pcs",
                 "pack_size": 1.0,
                 "mrp_paise": 24500, # Rs 245
+                "price_basis_qty": 1,
                 "cost_paise": 19500,
                 "gst_rate_bps": 1800,
                 "warranty_months": 24,
@@ -522,6 +603,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 5.0,
                 "velocity_score": 78,
                 "stock_base_qty": 14.0,
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-ELE-03", "batch_no": "HV-32A-26", "expiry_date": "2031-12-31", "qty_base": 14.0, "mrp_paise": 24500, "distributor_name": "Jaipur Electrical Agency", "returned_flag": 0}
                 ]
@@ -537,6 +621,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "peti",
                 "pack_size": 20.0,
                 "mrp_paise": 11000, # Rs 110
+                "price_basis_qty": 1,
                 "cost_paise": 8500,
                 "gst_rate_bps": 1800,
                 "warranty_months": 12,
@@ -544,6 +629,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 15.0,
                 "velocity_score": 93,
                 "stock_base_qty": 45.0,
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-ELE-04", "batch_no": "PH-9W-26", "expiry_date": "2029-12-31", "qty_base": 45.0, "mrp_paise": 11000, "distributor_name": "Jaipur Electrical Agency", "returned_flag": 0}
                 ]
@@ -559,6 +647,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "peti",
                 "pack_size": 20.0,
                 "mrp_paise": 3800, # Rs 38
+                "price_basis_qty": 1,
                 "cost_paise": 2800,
                 "gst_rate_bps": 1800,
                 "warranty_months": 60,
@@ -566,6 +655,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 25.0,
                 "velocity_score": 87,
                 "stock_base_qty": 80.0,
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-ELE-05", "batch_no": "AR-6A-26", "expiry_date": "2032-12-31", "qty_base": 80.0, "mrp_paise": 3800, "distributor_name": "Jaipur Electrical Agency", "returned_flag": 0}
                 ]
@@ -581,6 +673,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "peti",
                 "pack_size": 10.0,
                 "mrp_paise": 11500, # Rs 115
+                "price_basis_qty": 1,
                 "cost_paise": 8900,
                 "gst_rate_bps": 1800,
                 "warranty_months": 60,
@@ -588,6 +681,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 15.0,
                 "velocity_score": 81,
                 "stock_base_qty": 35.0,
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-ELE-06", "batch_no": "AR-16S-26", "expiry_date": "2032-12-31", "qty_base": 35.0, "mrp_paise": 11500, "distributor_name": "Jaipur Electrical Agency", "returned_flag": 0}
                 ]
@@ -603,6 +699,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "coil",
                 "pack_size": 90.0,
                 "mrp_paise": 2400, # Rs 24 / m
+                "price_basis_qty": 1,
                 "cost_paise": 1950,
                 "gst_rate_bps": 1800,
                 "warranty_months": 24,
@@ -610,6 +707,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 180.0,
                 "velocity_score": 85,
                 "stock_base_qty": 360.0, # 4 coils
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-ELE-07", "batch_no": "FN-15-26", "expiry_date": "2031-10-31", "qty_base": 360.0, "mrp_paise": 2400, "distributor_name": "Jaipur Electrical Agency", "returned_flag": 0}
                 ]
@@ -625,6 +725,7 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "pack_unit": "pcs",
                 "pack_size": 1.0,
                 "mrp_paise": 225000, # Rs 2250
+                "price_basis_qty": 1,
                 "cost_paise": 182000,
                 "gst_rate_bps": 1800,
                 "warranty_months": 24,
@@ -632,6 +733,9 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 "reorder_level": 4.0,
                 "velocity_score": 75,
                 "stock_base_qty": 8.0,
+                "strength": None,
+                "dosage_form": None,
+                "is_perishable": 0,
                 "batches": [
                     {"id": "BAT-ELE-08", "batch_no": "CR-FAN-26", "expiry_date": "2033-12-31", "qty_base": 8.0, "mrp_paise": 225000, "distributor_name": "Jaipur Electrical Agency", "returned_flag": 0}
                 ]
@@ -644,9 +748,10 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 INSERT INTO skus (
                     id, store_id, mode, name, hinglish_aliases_json, salt_name,
                     schedule_class, base_unit, pack_unit, pack_size, mrp_paise,
-                    cost_paise, gst_rate_bps, warranty_months, barcode,
-                    reorder_level, velocity_score, stock_base_qty
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    price_basis_qty, cost_paise, gst_rate_bps, warranty_months, barcode,
+                    reorder_level, velocity_score, stock_base_qty,
+                    strength, dosage_form, is_perishable
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     s["id"],
@@ -660,13 +765,17 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                     s["pack_unit"],
                     s["pack_size"],
                     s["mrp_paise"],
+                    s.get("price_basis_qty", 1),
                     s["cost_paise"],
                     s["gst_rate_bps"],
                     s["warranty_months"],
                     s["barcode"],
                     s["reorder_level"],
                     s["velocity_score"],
-                    s["stock_base_qty"]
+                    s["stock_base_qty"],
+                    s.get("strength"),
+                    s.get("dosage_form"),
+                    s.get("is_perishable", 0),
                 )
             )
 
@@ -674,8 +783,8 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 cur.execute(
                     """
                     INSERT INTO sku_batches (
-                        id, sku_id, batch_no, expiry_date, qty_base, mrp_paise, distributor_name, returned_flag
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        id, sku_id, batch_no, expiry_date, qty_base, mrp_paise, distributor_name, returned_flag, returned_qty
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         b["id"],
@@ -685,7 +794,8 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                         b["qty_base"],
                         b["mrp_paise"],
                         b["distributor_name"],
-                        b["returned_flag"]
+                        b["returned_flag"],
+                        b.get("returned_qty", 0.0),
                     )
                 )
 
@@ -738,18 +848,18 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 (c["id"], STORE_1_ID, c["name"], c["phone"], c["balance_paise"], c["last_tx_at"])
             )
 
-        # 5. Seed Genesis Ledger Event with valid SHA-256 hash chaining
-        # Genesis event: SYSTEM INIT / GENESIS_LEDGER
-        genesis_prev_hash = "0" * 64
+        # 5. Seed Genesis Ledger Event with valid SHA-256 hash chaining (Legacy hash_version = 1)
+        # Genesis event: SYSTEM INIT / GENESIS_LEDGER with per-store genesis hash
+        genesis_prev_hash = compute_genesis_hash(STORE_1_ID)
         genesis_event_id = "EVT-GENESIS-001"
         genesis_type = "STOCK_IN_MANUAL"
         genesis_payload = json.dumps({
             "action": "STORE_GENESIS_SEED",
-            "store_id": STORE_1_ID,
             "anchor_date": ref_date,
-            "sku_count": len(skus_data),
             "customer_count": len(customers),
-            "raju_sharma_balance_paise": 24600
+            "raju_sharma_balance_paise": 24600,
+            "sku_count": len(skus_data),
+            "store_id": STORE_1_ID
         }, sort_keys=True)
         genesis_created_at = f"{ref_date}T08:00:00Z"
         genesis_hash = compute_event_hash(
@@ -763,8 +873,8 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
         cur.execute(
             """
             INSERT INTO ledger_events (
-                event_id, event_type, store_id, payload_json, prev_hash, event_hash, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                event_id, event_type, store_id, payload_json, prev_hash, event_hash, hash_version, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)
             """,
             (
                 genesis_event_id,
@@ -777,15 +887,15 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
             )
         )
 
-        # Event 2: Raju Sharma existing Udhaar ledger recording
+        # Event 2: Raju Sharma existing Udhaar ledger recording (Legacy hash_version = 1)
         udhaar_prev_hash = genesis_hash
         udhaar_event_id = "EVT-KHATA-RAJU-001"
         udhaar_type = "CHECKOUT"
         udhaar_payload = json.dumps({
+            "action": "OPENING_BALANCE",
+            "balance_paise": 24600,
             "customer_id": "CUST-JPR-001",
             "customer_name": "Raju Sharma",
-            "balance_paise": 24600,
-            "action": "OPENING_BALANCE",
             "store_id": STORE_1_ID
         }, sort_keys=True)
         udhaar_created_at = f"{ref_date}T08:01:00Z"
@@ -800,8 +910,8 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
         cur.execute(
             """
             INSERT INTO ledger_events (
-                event_id, event_type, store_id, payload_json, prev_hash, event_hash, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                event_id, event_type, store_id, payload_json, prev_hash, event_hash, hash_version, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)
             """,
             (
                 udhaar_event_id,
@@ -814,13 +924,43 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
             )
         )
 
+        # 6. Seed ledger_anchor head for Store #1
+        cur.execute(
+            """
+            INSERT INTO ledger_anchor (store_id, last_seq_id, last_hash, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(store_id) DO UPDATE SET
+                last_seq_id = excluded.last_seq_id,
+                last_hash = excluded.last_hash,
+                updated_at = excluded.updated_at
+            """,
+            (STORE_1_ID, 2, udhaar_hash, udhaar_created_at),
+        )
+
         conn.commit()
     finally:
         conn.close()
 
 
+def recreate_database(db_path: Optional[str] = None) -> None:
+    """Dev-only helper: removes existing database file and reseeds clean state."""
+    target_path = db_path or settings.SQLITE_DB_PATH
+    if os.path.exists(target_path):
+        for ext in ("", "-wal", "-shm"):
+            p = target_path + ext if ext else target_path
+            if os.path.exists(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+    seed_database(db_path=target_path, force_reseed=False)
+
+
 if __name__ == "__main__":
     import sys
     force = "--reset" in sys.argv or "--force" in sys.argv or os.environ.get("FORCE_RESEED", "").lower() in ("1", "true", "yes")
-    seed_database(force_reseed=force)
+    if force:
+        recreate_database()
+    else:
+        seed_database(force_reseed=False)
     print("Database seeding completed successfully.")

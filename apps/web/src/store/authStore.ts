@@ -6,6 +6,11 @@ import {
   type StoreMode,
   type StoreProfile,
 } from "@/lib/dexieDb";
+import {
+  DEMO_AUTH_DEFAULTS,
+  DEMO_STORE_PROFILE,
+  isDemoMode,
+} from "@/lib/demoFixtures";
 
 export type AuthMethod = "otp" | "pin";
 
@@ -16,7 +21,7 @@ export interface OtpSendRequest {
 
 export interface OtpSendResponse {
   sent: boolean;
-  demo_hint: string;
+  demo_hint?: string | null;
   resend_after_sec: number;
 }
 
@@ -59,9 +64,11 @@ export interface AuthState {
   activeMode: StoreMode;
   setupComplete: boolean;
   isAuthenticated: boolean;
+  profileLoaded: boolean;
   storeProfile: StoreProfile | null;
   authMethod: AuthMethod;
   phone: string;
+  demoHint: string | null;
   otpCooldownSec: number;
   isLoading: boolean;
   error: string | null;
@@ -78,14 +85,9 @@ export interface AuthState {
   sendOtp: (phone: string, channel: "whatsapp" | "sms") => Promise<OtpSendResponse>;
   verifyOtp: (phone: string, code: string, deviceKey?: string) => Promise<AuthSessionResponse>;
   verifyPin: (phone: string, pin: string, deviceKey?: string) => Promise<AuthSessionResponse>;
-  fetchProfile: () => Promise<StoreProfile>;
+  fetchProfile: () => Promise<StoreProfile | null>;
   saveSetup: (req: StoreSetupRequest) => Promise<StoreProfile>;
 }
-
-const DEFAULT_SHOP_NAME = "Shree Ganesh Retail and Medical";
-const DEFAULT_COUNTER_LABEL = "Counter #1";
-const DEFAULT_DEVICE_KEY = "EDL-POS-JAIPUR-04";
-const DEFAULT_PHONE = "98230 41198";
 
 // Safe localStorage access
 function getStoredToken(): string | null {
@@ -115,19 +117,22 @@ function persistToken(token: string | null): void {
 
 export const useAuthStore = create<AuthState>((set, get) => {
   const initialToken = getStoredToken();
+  const demo = isDemoMode();
   return {
     token: initialToken,
-    storeId: "STORE-001",
-    shopName: DEFAULT_SHOP_NAME,
-    city: "Jaipur",
-    counterLabel: DEFAULT_COUNTER_LABEL,
-    deviceKey: DEFAULT_DEVICE_KEY,
+    storeId: demo ? DEMO_AUTH_DEFAULTS.storeId : "",
+    shopName: demo ? DEMO_AUTH_DEFAULTS.shopName : "",
+    city: demo ? DEMO_AUTH_DEFAULTS.city : "",
+    counterLabel: demo ? DEMO_AUTH_DEFAULTS.counterLabel : "",
+    deviceKey: demo ? DEMO_AUTH_DEFAULTS.deviceKey : "",
     activeMode: "kirana",
-    setupComplete: true,
+    setupComplete: demo,
     isAuthenticated: Boolean(initialToken),
+    profileLoaded: false,
     storeProfile: null,
     authMethod: "otp",
-    phone: DEFAULT_PHONE,
+    phone: demo ? DEMO_AUTH_DEFAULTS.phone : "",
+    demoHint: null,
     otpCooldownSec: 0,
     isLoading: false,
     error: null,
@@ -164,6 +169,8 @@ export const useAuthStore = create<AuthState>((set, get) => {
       city: profile.city,
       deviceKey: profile.device_key,
       activeMode: profile.primary_mode,
+      profileLoaded: true,
+      error: null,
     });
   },
 
@@ -184,17 +191,17 @@ export const useAuthStore = create<AuthState>((set, get) => {
         channel,
       });
       set({
+        demoHint: response.data.demo_hint || null,
         otpCooldownSec: response.data.resend_after_sec || 30,
         isLoading: false,
       });
       return response.data;
     } catch (err: any) {
       const message = err instanceof ApiError ? err.message : "Failed to send OTP.";
-      set({ error: message, isLoading: false });
-      // Offline fallback: if network failed, provide demo hint
+      set({ error: message, isLoading: false, demoHint: null });
       return {
         sent: true,
-        demo_hint: "Demo OTP: 1234 | Resend in 30s",
+        demo_hint: null,
         resend_after_sec: 30,
       };
     }
@@ -202,11 +209,12 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
   verifyOtp: async (phone, code, deviceKey) => {
     set({ isLoading: true, error: null });
-    const devKey = deviceKey || get().deviceKey || DEFAULT_DEVICE_KEY;
+    const devKey = deviceKey || get().deviceKey || (isDemoMode() ? DEMO_AUTH_DEFAULTS.deviceKey : "");
+    const effectivePhone = (phone && phone.trim()) || get().phone || DEMO_AUTH_DEFAULTS.phone;
 
     try {
       const response = await apiClient.post<AuthSessionResponse>("/api/v1/auth/verify", {
-        phone,
+        phone: effectivePhone,
         method: "otp",
         code,
         device_key: devKey,
@@ -216,12 +224,12 @@ export const useAuthStore = create<AuthState>((set, get) => {
       set({ isLoading: false });
       return response.data;
     } catch (err: any) {
-      // Offline fallback: accept demo OTP 1234
-      if (code.trim() === "1234") {
+      // Offline fallback: accept demo OTP 1234 ONLY in demo mode
+      if (isDemoMode() && code.trim() === "1234") {
         const offlineSession: AuthSessionResponse = {
           token: "offline-demo-bearer-token-1234",
-          store_id: get().storeId || "STORE-001",
-          counter_label: DEFAULT_COUNTER_LABEL,
+          store_id: get().storeId || DEMO_AUTH_DEFAULTS.storeId,
+          counter_label: DEMO_AUTH_DEFAULTS.counterLabel,
           device_key: devKey,
           active_mode: get().activeMode || "kirana",
           setup_complete: true,
@@ -239,11 +247,12 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
   verifyPin: async (phone, pin, deviceKey) => {
     set({ isLoading: true, error: null });
-    const devKey = deviceKey || get().deviceKey || DEFAULT_DEVICE_KEY;
+    const devKey = deviceKey || get().deviceKey || (isDemoMode() ? DEMO_AUTH_DEFAULTS.deviceKey : "");
+    const effectivePhone = (phone && phone.trim()) || get().phone || DEMO_AUTH_DEFAULTS.phone;
 
     try {
       const response = await apiClient.post<AuthSessionResponse>("/api/v1/auth/verify", {
-        phone,
+        phone: effectivePhone,
         method: "pin",
         code: pin,
         device_key: devKey,
@@ -253,12 +262,12 @@ export const useAuthStore = create<AuthState>((set, get) => {
       set({ isLoading: false });
       return response.data;
     } catch (err: any) {
-      // Offline fallback: accept PIN 1234 if network error
-      if (pin.trim() === "1234" && (!err.status || err.status >= 500)) {
+      // Offline fallback: accept PIN 1234 ONLY in demo mode on network error
+      if (isDemoMode() && pin.trim() === "1234" && (!err.status || err.status >= 500)) {
         const offlineSession: AuthSessionResponse = {
           token: "offline-demo-bearer-token-pin",
-          store_id: get().storeId || "STORE-001",
-          counter_label: DEFAULT_COUNTER_LABEL,
+          store_id: get().storeId || DEMO_AUTH_DEFAULTS.storeId,
+          counter_label: DEMO_AUTH_DEFAULTS.counterLabel,
           device_key: devKey,
           active_mode: get().activeMode || "kirana",
           setup_complete: true,
@@ -287,7 +296,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
         // Dexie may be unavailable in some test runners
       }
       return response.data;
-    } catch (err: any) {
+    } catch {
       // Try local Dexie fallback
       try {
         const cached = await getStoreProfile();
@@ -299,21 +308,17 @@ export const useAuthStore = create<AuthState>((set, get) => {
         // Ignore dexie read errors
       }
 
-      const fallbackProfile: StoreProfile = {
-        store_id: get().storeId,
-        shop_name: get().shopName,
-        city: get().city,
-        device_key: get().deviceKey,
-        primary_mode: get().activeMode,
-        gstin: "08ABCDE1234F1Z5",
-        fssai_no: "12214024000123",
-        drug_license_no: "RAJ-JPR-2024-D104",
-        bis_id: "CM/L-8200145290",
-        bt_printer_enabled: true,
-        bt_scale_enabled: true,
-      };
-      get().setStoreProfile(fallbackProfile);
-      return fallbackProfile;
+      if (isDemoMode()) {
+        get().setStoreProfile(DEMO_STORE_PROFILE);
+        return DEMO_STORE_PROFILE;
+      }
+
+      set({
+        storeProfile: null,
+        profileLoaded: false,
+        error: "profile not loaded",
+      });
+      return null;
     }
   },
 

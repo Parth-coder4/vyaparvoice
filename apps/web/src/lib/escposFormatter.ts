@@ -11,6 +11,10 @@
  * - Web Bluetooth (`navigator.bluetooth`) with automatic client-side fallback
  */
 
+import { DEMO_RAJU_SHARMA_RECEIPT, isDemoMode } from "@/lib/demoFixtures";
+
+export { DEMO_RAJU_SHARMA_RECEIPT as DEFAULT_RAJU_SHARMA_RECEIPT };
+
 export type ReceiptTrack = "gst_pakka" | "estimate";
 
 export interface ReceiptPrintItem {
@@ -47,50 +51,26 @@ export interface ReceiptPrintData {
   createdAt?: string;
 }
 
-export const DEFAULT_RAJU_SHARMA_RECEIPT: ReceiptPrintData = {
-  receiptId: "VV-2026-0892",
-  storeName: "SHREE GANESH RETAIL & MEDICAL",
-  address: "Station Road, MI Road Market, Jaipur, Rajasthan",
-  city: "Jaipur",
-  gstin: "08AALCG4910Q1ZS",
-  drugLicenseNo: "DL-2026-991",
-  phone: "+91 94140 88219",
-  customerName: "Raju Sharma",
-  customerPhone: "+91 98290 12345",
+const EMPTY_RECEIPT: ReceiptPrintData = {
+  receiptId: "",
+  storeName: "",
+  customerName: "",
   track: "estimate",
-  items: [
-    {
-      name: "Nariyal Tel 20 wala",
-      batch: "NR-819",
-      hsn: "3305",
-      qty_display: "2 pkt",
-      amount_paise: 4000,
-    },
-    {
-      name: "Chini Loose (Sugar)",
-      hsn: "1701",
-      rate_note: "500g @ Rs 48/kg",
-      qty_display: "0.5 kg",
-      amount_paise: 2400,
-    },
-    {
-      name: "Parle-G Glucose Biscuit 80g",
-      batch: "PG-44",
-      hsn: "1905",
-      rate_note: "MRP Rs 10",
-      qty_display: "3 pkt",
-      amount_paise: 3000,
-    },
-  ],
-  subtotalPaise: 9400, // Rs 94.00
-  prevDuePaise: 24600, // Rs 246.00
-  todayBillPaise: 9400, // Rs 94.00
-  totalDuePaise: 34000, // Rs 340.00
-  ledgerSeqId: 4812,
-  eventHash: "9f4a8b71d604b901fc87a22e8964d9f6738b52c08a9f3b1456a099e2c82e",
-  deviceKey: "EDL-POS-JAIPUR-04",
-  createdAt: "23 Nov 2026 10:14 AM",
+  items: [],
+  subtotalPaise: 0,
+  prevDuePaise: 0,
+  todayBillPaise: 0,
+  totalDuePaise: 0,
+  eventHash: "",
 };
+
+function getDefaultReceiptData(): ReceiptPrintData {
+  return isDemoMode() ? DEMO_RAJU_SHARMA_RECEIPT : EMPTY_RECEIPT;
+}
+
+function formatRsCompact(paise: number): string {
+  return paise % 100 === 0 ? `Rs ${paise / 100}` : `Rs ${(paise / 100).toFixed(2)}`;
+}
 
 /**
  * Standard ESC/POS Control Byte Command Sets
@@ -303,7 +283,7 @@ export function divider(char: string = "-", totalWidth: number = THERMAL_58MM_CO
  * and truncated SHA-256 hash stamp.
  */
 export function formatReceiptPreview(
-  data: ReceiptPrintData = DEFAULT_RAJU_SHARMA_RECEIPT,
+  data: ReceiptPrintData = getDefaultReceiptData(),
   columnWidth: number = THERMAL_58MM_COLUMNS
 ): string {
   const lines: string[] = [];
@@ -313,30 +293,34 @@ export function formatReceiptPreview(
   lines.push(divider("=", columnWidth));
 
   // 2. Store Header
-  for (const nameLine of wrapText(data.storeName.toUpperCase(), columnWidth)) {
-    lines.push(centerText(nameLine, columnWidth));
+  if (data.storeName && data.storeName.trim()) {
+    for (const nameLine of wrapText(data.storeName.toUpperCase(), columnWidth)) {
+      lines.push(centerText(nameLine, columnWidth));
+    }
   }
 
-  if (data.address) {
+  if (data.address && data.address.trim()) {
     for (const addrLine of wrapText(data.address, columnWidth)) {
       lines.push(centerText(addrLine, columnWidth));
     }
   }
 
-  // Store GSTIN & License Line Requirement
-  if (isPakka && data.gstin) {
-    lines.push(centerText(`GSTIN: ${data.gstin}`, columnWidth));
+  // Store GSTIN & License Lines (omit missing IDs)
+  if (isPakka && data.gstin && data.gstin.trim()) {
+    lines.push(centerText(`GSTIN: ${data.gstin.trim()}`, columnWidth));
   }
-  if (data.drugLicenseNo) {
-    lines.push(centerText(`DL: ${data.drugLicenseNo}`, columnWidth));
-  } else if (data.fssaiNo) {
-    lines.push(centerText(`FSSAI: ${data.fssaiNo}`, columnWidth));
-  } else if (data.bisId) {
-    lines.push(centerText(`BIS ID: ${data.bisId}`, columnWidth));
+  if (data.drugLicenseNo && data.drugLicenseNo.trim()) {
+    lines.push(centerText(`DL: ${data.drugLicenseNo.trim()}`, columnWidth));
+  }
+  if (data.fssaiNo && data.fssaiNo.trim()) {
+    lines.push(centerText(`FSSAI: ${data.fssaiNo.trim()}`, columnWidth));
+  }
+  if (data.bisId && data.bisId.trim()) {
+    lines.push(centerText(`BIS ID: ${data.bisId.trim()}`, columnWidth));
   }
 
-  if (data.phone) {
-    lines.push(centerText(`Ph: ${data.phone}`, columnWidth));
+  if (data.phone && data.phone.trim()) {
+    lines.push(centerText(`Ph: ${data.phone.trim()}`, columnWidth));
   }
 
   // 3. Track-Specific Banner
@@ -409,15 +393,16 @@ export function formatReceiptPreview(
   lines.push(divider("-", columnWidth));
   lines.push(padColumns("TOTAL DUE (KHATA):", totalDueRs, columnWidth));
 
-  // Explicit required ledger reconciliation summary formula
-  // Raju Sharma Rs 246 + Rs 94 = Rs 340
-  const formulaStr = "Rs 246 + Rs 94 = Rs 340";
+  // Dynamic ledger reconciliation summary formula
+  const formulaStr = `${formatRsCompact(data.prevDuePaise)} + ${formatRsCompact(data.todayBillPaise)} = ${formatRsCompact(data.totalDuePaise)}`;
   lines.push(centerText(formulaStr, columnWidth));
   lines.push(centerText("Prev Due + Today Bill = Total", columnWidth));
 
   // 8. Truncated Cryptographic SHA-256 Hash Stamp
   lines.push(divider("=", columnWidth));
   lines.push(centerText("SHA-256 AUDIT STAMP", columnWidth));
+  const shortHash = (data.eventHash || "00000000").substring(0, 8);
+  lines.push(centerText(`HEAD HASH: ${shortHash}`, columnWidth));
   const truncatedHash = (data.eventHash || "0000000000000000").substring(0, 16) + "...";
   lines.push(centerText(`SIG: ${truncatedHash}`, columnWidth));
   if (data.ledgerSeqId) {
@@ -484,7 +469,7 @@ export function encodeAsciiText(text: string): Uint8Array {
  * Begins with INIT ([0x1B, 0x40]) and ends with FEED + CUT ([0x1D, 0x56]).
  */
 export function generateEscPosBytes(
-  data: ReceiptPrintData = DEFAULT_RAJU_SHARMA_RECEIPT,
+  data: ReceiptPrintData = getDefaultReceiptData(),
   columnWidth: number = THERMAL_58MM_COLUMNS
 ): Uint8Array {
   const chunks: Uint8Array[] = [];
@@ -494,24 +479,32 @@ export function generateEscPosBytes(
 
   // 2. Centered Store Name in Bold Double-Height
   chunks.push(ESCPOS_COMMANDS.ALIGN_CENTER);
-  chunks.push(ESCPOS_COMMANDS.BOLD_ON);
-  chunks.push(ESCPOS_COMMANDS.FONT_DOUBLE_HEIGHT);
-  chunks.push(encodeAsciiText(data.storeName.toUpperCase() + "\n"));
-  chunks.push(ESCPOS_COMMANDS.FONT_NORMAL);
-  chunks.push(ESCPOS_COMMANDS.BOLD_OFF);
+  if (data.storeName && data.storeName.trim()) {
+    chunks.push(ESCPOS_COMMANDS.BOLD_ON);
+    chunks.push(ESCPOS_COMMANDS.FONT_DOUBLE_HEIGHT);
+    chunks.push(encodeAsciiText(data.storeName.toUpperCase() + "\n"));
+    chunks.push(ESCPOS_COMMANDS.FONT_NORMAL);
+    chunks.push(ESCPOS_COMMANDS.BOLD_OFF);
+  }
 
-  // 3. Store Address & License
-  if (data.address) {
-    chunks.push(encodeAsciiText(data.address + "\n"));
+  // 3. Store Address & License (omit missing IDs)
+  if (data.address && data.address.trim()) {
+    chunks.push(encodeAsciiText(data.address.trim() + "\n"));
   }
-  if (data.track === "gst_pakka" && data.gstin) {
-    chunks.push(encodeAsciiText(`GSTIN: ${data.gstin}\n`));
+  if (data.track === "gst_pakka" && data.gstin && data.gstin.trim()) {
+    chunks.push(encodeAsciiText(`GSTIN: ${data.gstin.trim()}\n`));
   }
-  if (data.drugLicenseNo) {
-    chunks.push(encodeAsciiText(`DL: ${data.drugLicenseNo}\n`));
+  if (data.drugLicenseNo && data.drugLicenseNo.trim()) {
+    chunks.push(encodeAsciiText(`DL: ${data.drugLicenseNo.trim()}\n`));
   }
-  if (data.phone) {
-    chunks.push(encodeAsciiText(`Ph: ${data.phone}\n`));
+  if (data.fssaiNo && data.fssaiNo.trim()) {
+    chunks.push(encodeAsciiText(`FSSAI: ${data.fssaiNo.trim()}\n`));
+  }
+  if (data.bisId && data.bisId.trim()) {
+    chunks.push(encodeAsciiText(`BIS ID: ${data.bisId.trim()}\n`));
+  }
+  if (data.phone && data.phone.trim()) {
+    chunks.push(encodeAsciiText(`Ph: ${data.phone.trim()}\n`));
   }
 
   // 4. Track Banner
@@ -569,18 +562,24 @@ export function generateEscPosBytes(
   chunks.push(ESCPOS_COMMANDS.BOLD_ON);
   chunks.push(encodeAsciiText(padColumns("TOTAL DUE:", totalDueRs, columnWidth) + "\n"));
 
-  // Raju Sharma Rs 246 + Rs 94 = Rs 340
   chunks.push(ESCPOS_COMMANDS.ALIGN_CENTER);
-  chunks.push(encodeAsciiText("Rs 246 + Rs 94 = Rs 340\n"));
+  chunks.push(
+    encodeAsciiText(
+      `${formatRsCompact(data.prevDuePaise)} + ${formatRsCompact(data.todayBillPaise)} = ${formatRsCompact(data.totalDuePaise)}\n`
+    )
+  );
   chunks.push(ESCPOS_COMMANDS.BOLD_OFF);
 
   // 7. Truncated SHA-256 Hash
   chunks.push(encodeAsciiText(divider("=", columnWidth) + "\n"));
   chunks.push(encodeAsciiText("SHA-256 AUDIT STAMP\n"));
+  const shortHash = (data.eventHash || "00000000").substring(0, 8);
+  chunks.push(encodeAsciiText(`HEAD HASH: ${shortHash}\n`));
   const truncatedHash = (data.eventHash || "0000000000000000").substring(0, 16) + "...";
   chunks.push(encodeAsciiText(`SIG: ${truncatedHash}\n`));
   if (data.ledgerSeqId) {
-    chunks.push(encodeAsciiText(`SEQ: #${data.ledgerSeqId} | DEV: ${data.deviceKey || "EDL-POS"}\n`));
+    const devPart = data.deviceKey ? ` | DEV: ${data.deviceKey}` : "";
+    chunks.push(encodeAsciiText(`SEQ: #${data.ledgerSeqId}${devPart}\n`));
   }
 
   // 8. Footer & Paper Cut
@@ -623,7 +622,7 @@ export function isWebBluetoothAvailable(): boolean {
  * Client-side download fallback for receipt preview text or ESC/POS binary file.
  */
 export function downloadReceiptSlipFallback(
-  data: ReceiptPrintData = DEFAULT_RAJU_SHARMA_RECEIPT,
+  data: ReceiptPrintData = getDefaultReceiptData(),
   format: "txt" | "bin" = "txt"
 ): { filename: string; blob: Blob; triggered: boolean } {
   let blob: Blob;
@@ -664,7 +663,7 @@ export function downloadReceiptSlipFallback(
  * falling back automatically to pure client-side downloadable receipt when unavailable.
  */
 export async function printViaBluetooth(
-  data: ReceiptPrintData = DEFAULT_RAJU_SHARMA_RECEIPT,
+  data: ReceiptPrintData = getDefaultReceiptData(),
   options?: { fallbackToDownload?: boolean }
 ): Promise<BluetoothPrintResult> {
   const fallback = options?.fallbackToDownload ?? true;

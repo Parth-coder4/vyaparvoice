@@ -21,7 +21,7 @@ export function PinPad({
   onSubmit,
   onSwitchToOtp,
   onOpenStoreSetup,
-  phone = "+91 98230 41198",
+  phone = "+91 9829012345",
   loading = false,
   error = null,
   className,

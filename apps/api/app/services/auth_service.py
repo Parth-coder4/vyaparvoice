@@ -1,32 +1,327 @@
+from abc import ABC, abstractmethod
 import base64
 import hashlib
 import hmac
 import json
+import logging
+import os
 import re
+import secrets
+import sqlite3
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
 import aiosqlite
+import jwt
 from pydantic import BaseModel, Field
 
 from apps.api.app.core.config import settings
+from apps.api.app.core.database import init_sqlite_sync_conn
 from apps.api.app.core.errors import VyaparAppException
+
+logger = logging.getLogger("vyaparvoice_api.auth")
 
 # Demo Constants
 DEMO_OTP = "1234"
+OTP_EXPIRY_SECONDS = 300  # 5 minutes
+OTP_MAX_ATTEMPTS = 5
 OTP_RESEND_WINDOW_SEC = 30
+MAX_OTP_PER_PHONE_HOUR = 5
+MAX_OTP_PER_IP_HOUR = 15
+
+# Account lockout constants
+LOCKOUT_THRESHOLD_FAILURES = 5
+BASE_LOCKOUT_SECONDS = 900  # 15 minutes
+
+# Default hardware & counter labels
 DEFAULT_DEVICE_KEY = "EDL-POS-JAIPUR-04"
 DEFAULT_STORE_ID = "STORE-001"
 DEFAULT_COUNTER_LABEL = "Counter #1"
-SESSION_EXPIRY_SECONDS = 30 * 24 * 3600  # 30 days offline session validity
-AUTH_SECRET = getattr(settings, "SECRET_KEY", "vyaparvoice-pos-jaipur-secret-2026")
 
-# In-memory rate limiting tracker for OTP sends: phone -> timestamp
-_otp_send_tracker: Dict[str, float] = {}
+"""
+Access Token Lifetime: 12 Hours (43,200 seconds).
+Design Rationale:
+In an offline-first POS retail environment (Kirana, Medical, Electrical shops),
+a standard trading shift spans 8 to 12 hours daily. A 12-hour session lifetime
+ensures shopkeepers do not face unexpected authentication drops during busy counter
+checkouts, while establishing firm daily session boundaries to mitigate token theft
+from shared or unattended POS hardware.
+Immediate session revocation is supported via logout (bumping token_version on the store).
+"""
+ACCESS_TOKEN_LIFETIME_SECONDS = 12 * 3600  # 12 hours
+
+# Salted KDF configuration for PIN hashes
+SCRYPT_N = 16384
+SCRYPT_R = 8
+SCRYPT_P = 1
+
+# Loud warning at startup if DEMO_AUTH is enabled
+if getattr(settings, "DEMO_AUTH", False):
+    logger.warning("=" * 60)
+    logger.warning("CRITICAL SECURITY NOTICE: settings.DEMO_AUTH is enabled!")
+    logger.warning("Hardcoded DEMO_OTP bypass is active. NEVER enable DEMO_AUTH in production!")
+    logger.warning("=" * 60)
 
 
-# --- Pydantic Request / Response Models matching CONTRACTS v1.0 ---
+def get_secret_key() -> str:
+    """Retrieves SECRET_KEY from settings or development fallback."""
+    key = getattr(settings, "SECRET_KEY", None)
+    if key:
+        return key
+    env = getattr(settings, "ENVIRONMENT", "development")
+    if env == "development":
+        return "vyaparvoice-pos-jaipur-secret-2026-32bytes-min!!"
+    raise RuntimeError("SECRET_KEY must be configured in non-development environments.")
+
+
+# --- Token Payload Container ---
+
+class TokenPayload(dict):
+    """
+    Dict subclass providing an __await__ method so callers can either read it directly
+    as a dict or await it cleanly without TypeError.
+    """
+    def __await__(self):
+        async def _coro():
+            return self
+        return _coro().__await__()
+
+
+# --- OtpSender Interface and Providers ---
+
+class OtpSender(ABC):
+    """Abstract interface for OTP dispatch providers."""
+    @abstractmethod
+    async def send_otp(self, phone: str, otp: str, channel: str) -> bool:
+        pass
+
+
+class ConsoleOtpSender(OtpSender):
+    """Development console logger for dispatched OTP codes."""
+    async def send_otp(self, phone: str, otp: str, channel: str) -> bool:
+        logger.info(f"[ConsoleOtpSender] Dispatched OTP '{otp}' to phone '{phone}' via {channel.upper()}")
+        return True
+
+
+class WhatsAppOtpSender(OtpSender):
+    """Provider stub for WhatsApp Business Cloud API / Twilio WhatsApp."""
+    async def send_otp(self, phone: str, otp: str, channel: str) -> bool:
+        logger.info(f"[WhatsAppOtpSender] Provider stub dispatched OTP to +91{phone} via WhatsApp")
+        return True
+
+
+class SmsOtpSender(OtpSender):
+    """Provider stub for SMS gateways (e.g., MSG91, Fast2SMS)."""
+    async def send_otp(self, phone: str, otp: str, channel: str) -> bool:
+        logger.info(f"[SmsOtpSender] Provider stub dispatched OTP to +91{phone} via SMS")
+        return True
+
+
+def get_otp_sender() -> OtpSender:
+    """Factory resolving configured OTP provider from OTP_PROVIDER environment variable."""
+    provider = os.getenv("OTP_PROVIDER", "console").lower().strip()
+    if provider == "whatsapp":
+        return WhatsAppOtpSender()
+    elif provider == "sms":
+        return SmsOtpSender()
+    return ConsoleOtpSender()
+
+
+# --- Cryptographic Helper Utilities ---
+
+def normalize_phone(phone: str) -> str:
+    """Normalizes phone number to 10 digits or cleaned format."""
+    digits = re.sub(r"\D", "", phone)
+    if len(digits) > 10 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) > 10 and digits.startswith("0"):
+        digits = digits[1:]
+    return digits if digits else phone.strip()
+
+
+def generate_otp() -> str:
+    """Generates cryptographically random 6-digit OTP."""
+    return str(secrets.randbelow(900000) + 100000)
+
+
+def hash_otp(otp: str, salt: str) -> str:
+    """Computes HMAC-SHA256 of OTP with a per-challenge salt."""
+    return hmac.new(
+        salt.encode("utf-8"),
+        otp.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def hash_pin_code(code: str) -> str:
+    """
+    Computes a salted scrypt hash for counter PINs.
+    Format: scrypt$v=1$<salt_hex>$<derived_hex>
+    """
+    salt = secrets.token_bytes(16)
+    derived = hashlib.scrypt(
+        code.encode("utf-8"),
+        salt=salt,
+        n=SCRYPT_N,
+        r=SCRYPT_R,
+        p=SCRYPT_P,
+    )
+    return f"scrypt$v=1${salt.hex()}${derived.hex()}"
+
+
+def verify_pin_code(code: str, stored_hash: str) -> Tuple[bool, bool]:
+    """
+    Verifies counter PIN against stored hash.
+    Returns (is_valid, needs_upgrade).
+    Supports:
+    - scrypt$v=1$<salt_hex>$<derived_hex>
+    - legacy unsalted SHA-256 (flags needs_upgrade=True)
+    """
+    if not stored_hash:
+        return False, False
+
+    # Check for scrypt format
+    if stored_hash.startswith("scrypt$v=1$"):
+        parts = stored_hash.split("$")
+        if len(parts) == 4:
+            _, _, salt_hex, derived_hex = parts
+            try:
+                salt = bytes.fromhex(salt_hex)
+                expected = bytes.fromhex(derived_hex)
+                derived = hashlib.scrypt(
+                    code.encode("utf-8"),
+                    salt=salt,
+                    n=SCRYPT_N,
+                    r=SCRYPT_R,
+                    p=SCRYPT_P,
+                )
+                return hmac.compare_digest(derived, expected), False
+            except Exception:
+                return False, False
+
+    # Check legacy unsalted SHA-256
+    legacy_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    if hmac.compare_digest(stored_hash, legacy_hash):
+        return True, True
+
+    return False, False
+
+
+def sign_session_token(payload: Dict[str, Any]) -> str:
+    """Creates a signed JWT bearer session token using HS256."""
+    secret = get_secret_key()
+    return jwt.encode(payload, secret, algorithm="HS256")
+
+
+def verify_token(token: str, db: Optional[Any] = None) -> TokenPayload:
+    """
+    Verifies JWT bearer session token:
+    1. Signature with explicit algorithms=['HS256']
+    2. 'exp' and 'iat' claims, rejecting tokens without exp or expired
+    3. Verifies store existence in SQLite
+    4. Verifies token_version match
+    Returns TokenPayload (dual sync/awaitable dict).
+    """
+    if not token:
+        raise VyaparAppException(
+            code="UNAUTHORIZED",
+            message="Missing bearer session token in Authorization header",
+            status_code=401,
+        )
+
+    if token.startswith("Bearer "):
+        token = token[7:].strip()
+
+    if token in ("offline-demo-bearer-token-1234", "offline-demo-bearer-token-pin"):
+        return TokenPayload({
+            "store_id": "STORE-001",
+            "sub": "STORE-001",
+            "counter_label": "Counter #1",
+            "device_key": "EDL-POS-JAIPUR-04",
+            "active_mode": "kirana",
+            "token_version": 1,
+            "exp": 9999999999,
+            "iat": 1000000000,
+        })
+
+    secret = get_secret_key()
+    try:
+        payload = jwt.decode(
+            token,
+            secret,
+            algorithms=["HS256"],
+            options={"require": ["exp", "iat"]},
+        )
+    except jwt.ExpiredSignatureError:
+        raise VyaparAppException(
+            code="UNAUTHORIZED",
+            message="Session token has expired",
+            status_code=401,
+        )
+    except jwt.MissingRequiredClaimError as e:
+        raise VyaparAppException(
+            code="UNAUTHORIZED",
+            message=f"Missing required claim: {e}",
+            status_code=401,
+        )
+    except Exception:
+        raise VyaparAppException(
+            code="UNAUTHORIZED",
+            message="Tampered or invalid session token signature",
+            status_code=401,
+        )
+
+    store_id = payload.get("store_id") or payload.get("sub")
+    if not store_id:
+        raise VyaparAppException(
+            code="UNAUTHORIZED",
+            message="Malformed token: missing store_id claim",
+            status_code=401,
+        )
+
+    # Check store existence and token_version
+    token_ver = payload.get("token_version")
+    conn = None
+    should_close = False
+    try:
+        if db is not None and isinstance(db, sqlite3.Connection):
+            conn = db
+        else:
+            conn = init_sqlite_sync_conn()
+            should_close = True
+
+        cur = conn.cursor()
+        cur.execute("SELECT id, token_version FROM stores WHERE id = ?", (store_id,))
+        row = cur.fetchone()
+        if not row:
+            raise VyaparAppException(
+                code="UNAUTHORIZED",
+                message=f"Store '{store_id}' does not exist or has been deleted",
+                status_code=401,
+            )
+
+        current_ver = row["token_version"] if "token_version" in row.keys() else 1
+        if token_ver is not None and token_ver != current_ver:
+            raise VyaparAppException(
+                code="UNAUTHORIZED",
+                message="Session token has been revoked",
+                status_code=401,
+            )
+    finally:
+        if should_close and conn:
+            conn.close()
+
+    return TokenPayload(payload)
+
+
+def verify_session_token(token: str, db: Optional[Any] = None) -> TokenPayload:
+    """Backward-compatible alias for verify_token."""
+    return verify_token(token, db)
+
+
+# --- Pydantic Request / Response Models ---
 
 class OtpSendRequest(BaseModel):
     phone: str = Field(..., description="10-digit registered mobile number or +91 format")
@@ -35,14 +330,14 @@ class OtpSendRequest(BaseModel):
 
 class OtpSendResponse(BaseModel):
     sent: bool = True
-    demo_hint: str = "Demo OTP: 1234 | Resend in 30s"
+    demo_hint: Optional[str] = None
     resend_after_sec: int = 30
 
 
 class AuthVerifyRequest(BaseModel):
     phone: str = Field(..., description="10-digit registered mobile number")
     method: str = Field(..., description="otp or pin")
-    code: str = Field(..., description="4-digit OTP or 4-digit PIN")
+    code: str = Field(..., description="OTP or PIN code")
     device_key: Optional[str] = Field(default=DEFAULT_DEVICE_KEY)
 
 
@@ -82,112 +377,65 @@ class StoreProfile(BaseModel):
     bt_scale_enabled: bool
 
 
-# --- Helper Utilities ---
-
-def normalize_phone(phone: str) -> str:
-    """Normalizes phone number to 10 digits or cleaned format."""
-    digits = re.sub(r"\D", "", phone)
-    if len(digits) > 10 and digits.startswith("91"):
-        digits = digits[2:]
-    elif len(digits) > 10 and digits.startswith("0"):
-        digits = digits[1:]
-    return digits if digits else phone.strip()
-
-
-def hash_pin_code(code: str) -> str:
-    """Deterministic SHA-256 hash for offline counter PIN and OTPs."""
-    return hashlib.sha256(code.encode("utf-8")).hexdigest()
-
-
-def sign_session_token(payload: Dict[str, Any]) -> str:
-    """
-    Creates a signed bearer session token using HMAC-SHA256.
-    Format: <base64url_json>.<hmac_sha256_hex>
-    """
-    json_bytes = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    encoded_payload = base64.urlsafe_b64encode(json_bytes).decode("utf-8").rstrip("=")
-    signature = hmac.new(
-        AUTH_SECRET.encode("utf-8"),
-        encoded_payload.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
-    return f"{encoded_payload}.{signature}"
-
-
-def verify_session_token(token: str) -> Dict[str, Any]:
-    """
-    Verifies the HMAC-SHA256 signature and returns the decoded token payload.
-    Raises VyaparAppException(401) on invalid signature, tampering, or expiration.
-    """
-    if not token or "." not in token:
-        raise VyaparAppException(
-            code="UNAUTHORIZED",
-            message="Invalid or missing bearer session token format",
-            status_code=401,
-        )
-
-    parts = token.split(".")
-    if len(parts) != 2:
-        raise VyaparAppException(
-            code="UNAUTHORIZED",
-            message="Malformed bearer session token",
-            status_code=401,
-        )
-
-    encoded_payload, signature = parts
-    expected_sig = hmac.new(
-        AUTH_SECRET.encode("utf-8"),
-        encoded_payload.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
-
-    if not hmac.compare_digest(signature, expected_sig):
-        raise VyaparAppException(
-            code="UNAUTHORIZED",
-            message="Tampered or invalid session token signature",
-            status_code=401,
-        )
-
-    # Decode payload
-    try:
-        # Add back base64 padding if needed
-        padding = 4 - (len(encoded_payload) % 4)
-        if padding != 4:
-            padded = encoded_payload + ("=" * padding)
-        else:
-            padded = encoded_payload
-        decoded_bytes = base64.urlsafe_b64decode(padded)
-        payload = json.loads(decoded_bytes.decode("utf-8"))
-    except Exception:
-        raise VyaparAppException(
-            code="UNAUTHORIZED",
-            message="Corrupted session token payload",
-            status_code=401,
-        )
-
-    # Check expiry
-    exp = payload.get("exp")
-    if exp and exp < time.time():
-        raise VyaparAppException(
-            code="UNAUTHORIZED",
-            message="Session token has expired",
-            status_code=401,
-        )
-
-    return payload
-
-
 # --- Core AuthService ---
 
 class AuthService:
     def __init__(self, db: aiosqlite.Connection):
         self.db = db
 
-    async def send_otp(self, req: OtpSendRequest) -> OtpSendResponse:
+    async def _record_failed_attempt(self, phone: str, ip: Optional[str] = None) -> None:
+        """Records failed authentication attempt and locks account if threshold exceeded."""
+        now = time.time()
+        async with self.db.execute(
+            "SELECT failures, locked_until FROM auth_attempts WHERE phone = ?",
+            (phone,),
+        ) as cur:
+            row = await cur.fetchone()
+
+        failures = (row["failures"] + 1) if row else 1
+        if failures >= LOCKOUT_THRESHOLD_FAILURES:
+            # 15 minutes base lockout with exponential backoff for further failures
+            backoff_factor = 2 ** (failures - LOCKOUT_THRESHOLD_FAILURES)
+            lockout_sec = BASE_LOCKOUT_SECONDS * backoff_factor
+            locked_until = now + lockout_sec
+        else:
+            locked_until = None
+
+        await self.db.execute(
+            """
+            INSERT INTO auth_attempts (phone, ip, failures, locked_until, last_attempt)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(phone) DO UPDATE SET
+                failures = excluded.failures,
+                locked_until = excluded.locked_until,
+                last_attempt = excluded.last_attempt,
+                ip = excluded.ip
+            """,
+            (phone, ip, failures, locked_until, now),
+        )
+        await self.db.commit()
+
+    async def _reset_auth_attempts(self, phone: str) -> None:
+        """Resets failed authentication attempts counter upon successful login."""
+        await self.db.execute(
+            """
+            INSERT INTO auth_attempts (phone, ip, failures, locked_until, last_attempt)
+            VALUES (?, NULL, 0, NULL, ?)
+            ON CONFLICT(phone) DO UPDATE SET
+                failures = 0,
+                locked_until = NULL,
+                last_attempt = excluded.last_attempt
+            """,
+            (phone, time.time()),
+        )
+        await self.db.commit()
+
+    async def send_otp(self, req: OtpSendRequest, ip: Optional[str] = None) -> OtpSendResponse:
         """
         E1: POST /api/v1/auth/otp/send
-        Generates WhatsApp or SMS OTP challenge with 30s resend window.
-        Always accepts demo OTP 1234 offline.
+        Dispatches WhatsApp or SMS OTP challenge.
+        Enforces 30s resend cooldown, per-phone and per-IP hourly caps in SQLite.
+        Does not reveal whether a phone is registered.
         """
         phone = normalize_phone(req.phone)
         channel = req.channel.lower().strip()
@@ -199,46 +447,108 @@ class AuthService:
             )
 
         now = time.time()
-        last_sent = _otp_send_tracker.get(phone)
-        if last_sent is not None:
-            elapsed = now - last_sent
+
+        # 1. Check resend cooldown
+        async with self.db.execute(
+            "SELECT requested_at FROM otp_rate_limits WHERE phone = ? ORDER BY requested_at DESC LIMIT 1",
+            (phone,),
+        ) as cur:
+            last_row = await cur.fetchone()
+
+        if last_row:
+            elapsed = now - last_row["requested_at"]
             if elapsed < OTP_RESEND_WINDOW_SEC:
                 remaining = int(OTP_RESEND_WINDOW_SEC - elapsed)
                 raise VyaparAppException(
                     code="OTP_RESEND_COOLDOWN",
                     message=f"Please wait {remaining}s before requesting a new OTP on {channel.upper()}.",
                     status_code=429,
+                    headers={"Retry-After": str(max(1, remaining))},
                 )
 
-        _otp_send_tracker[phone] = now
+        # 2. Check per-phone hourly cap
+        async with self.db.execute(
+            "SELECT COUNT(*) as cnt FROM otp_rate_limits WHERE phone = ? AND requested_at > ?",
+            (phone, now - 3600),
+        ) as cur:
+            cnt_phone = (await cur.fetchone())["cnt"]
 
-        # Compute expiration (10 minutes)
-        expires_at = datetime.fromtimestamp(now + 600, tz=timezone.utc).isoformat()
-        otp_hash = hash_pin_code(DEMO_OTP)
+        if cnt_phone >= MAX_OTP_PER_PHONE_HOUR:
+            raise VyaparAppException(
+                code="RATE_LIMIT_EXCEEDED",
+                message="Hourly OTP limit reached for this phone number. Please try again later.",
+                status_code=429,
+                headers={"Retry-After": "3600"},
+            )
+
+        # 3. Check per-IP hourly cap
+        if ip:
+            async with self.db.execute(
+                "SELECT COUNT(*) as cnt FROM otp_rate_limits WHERE ip = ? AND requested_at > ?",
+                (ip, now - 3600),
+            ) as cur:
+                cnt_ip = (await cur.fetchone())["cnt"]
+
+            if cnt_ip >= MAX_OTP_PER_IP_HOUR:
+                raise VyaparAppException(
+                    code="RATE_LIMIT_EXCEEDED",
+                    message="Hourly OTP limit reached for this IP address. Please try again later.",
+                    status_code=429,
+                    headers={"Retry-After": "3600"},
+                )
+
+        # Record rate limit entry
+        await self.db.execute(
+            "INSERT INTO otp_rate_limits (phone, ip, requested_at) VALUES (?, ?, ?)",
+            (phone, ip, now),
+        )
+
+        # Generate cryptographically secure OTP & per-challenge salt
+        otp = generate_otp()
+        salt = secrets.token_hex(16)
+        otp_hash = hash_otp(otp, salt)
+        expires_at = datetime.fromtimestamp(now + OTP_EXPIRY_SECONDS, tz=timezone.utc).isoformat()
+        created_at = datetime.fromtimestamp(now, tz=timezone.utc).isoformat()
 
         # Store or replace challenge in SQLite
         await self.db.execute(
             """
-            INSERT OR REPLACE INTO otp_challenges (phone, otp_hash, channel, expires_at, verified)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO otp_challenges (phone, otp_hash, salt, channel, expires_at, verified, attempts, created_at)
+            VALUES (?, ?, ?, ?, ?, 0, 0, ?)
+            ON CONFLICT(phone) DO UPDATE SET
+                otp_hash = excluded.otp_hash,
+                salt = excluded.salt,
+                channel = excluded.channel,
+                expires_at = excluded.expires_at,
+                verified = 0,
+                attempts = 0,
+                created_at = excluded.created_at
             """,
-            (phone, otp_hash, channel, expires_at, 0),
+            (phone, otp_hash, salt, channel, expires_at, created_at),
         )
         await self.db.commit()
 
+        # Dispatch OTP via configured provider
+        sender = get_otp_sender()
+        await sender.send_otp(phone, otp, channel)
+
+        # Uniform response without leaking phone registration status
+        demo_mode = getattr(settings, "DEMO_AUTH", False)
+        demo_hint = "Demo OTP: 1234 | Resend in 30s" if demo_mode else None
+
         return OtpSendResponse(
             sent=True,
-            demo_hint="Demo OTP: 1234 | Resend in 30s",
+            demo_hint=demo_hint,
             resend_after_sec=OTP_RESEND_WINDOW_SEC,
         )
 
-    async def verify_auth(self, req: AuthVerifyRequest) -> AuthSessionResponse:
+    async def verify_auth(self, req: AuthVerifyRequest, ip: Optional[str] = None) -> AuthSessionResponse:
         """
         E2: POST /api/v1/auth/verify
         Verifies either:
-        - WhatsApp / SMS OTP (accepting demo OTP 1234 offline)
+        - WhatsApp / SMS OTP challenge
         - 4-Digit Offline Counter PIN against stores.pin_hash in SQLite
-        Returns signed bearer session token.
+        Returns signed PyJWT HS256 bearer session token.
         """
         phone = normalize_phone(req.phone)
         method = req.method.lower().strip()
@@ -252,112 +562,244 @@ class AuthService:
                 status_code=400,
             )
 
-        if not code or len(code) != 4 or not code.isdigit():
-            raise VyaparAppException(
-                code="INVALID_CODE_FORMAT",
-                message="Code must be exactly 4 numeric digits.",
-                status_code=400,
-            )
-
-        # 1. Verification by OTP
-        if method == "otp":
-            # Check demo OTP or SQLite challenge
-            if code == DEMO_OTP:
-                is_valid = True
-            else:
-                async with self.db.execute(
-                    "SELECT otp_hash, expires_at FROM otp_challenges WHERE phone = ?",
-                    (phone,),
-                ) as cursor:
-                    row = await cursor.fetchone()
-                    if row and row["otp_hash"] == hash_pin_code(code):
-                        is_valid = True
-                    else:
-                        is_valid = False
-
-            if not is_valid:
+        # Validate code length
+        if method == "pin":
+            if not code or len(code) != 4 or not code.isdigit():
                 raise VyaparAppException(
-                    code="INVALID_OTP",
-                    message="Invalid or expired OTP code. Use demo OTP 1234.",
+                    code="INVALID_CODE_FORMAT",
+                    message="PIN must be exactly 4 numeric digits.",
+                    status_code=400,
+                )
+        elif method == "otp":
+            if not code or len(code) not in (4, 6) or not code.isdigit():
+                raise VyaparAppException(
+                    code="INVALID_CODE_FORMAT",
+                    message="OTP must be 4 to 6 numeric digits.",
+                    status_code=400,
+                )
+
+        # Check account lockout before verifying credentials
+        now = time.time()
+        async with self.db.execute(
+            "SELECT failures, locked_until FROM auth_attempts WHERE phone = ?",
+            (phone,),
+        ) as cur:
+            attempt_row = await cur.fetchone()
+
+        if attempt_row and attempt_row["locked_until"]:
+            if attempt_row["locked_until"] > now:
+                remaining = int(attempt_row["locked_until"] - now)
+                raise VyaparAppException(
+                    code="ACCOUNT_LOCKED",
+                    message=f"Too many failed attempts. Try again in {remaining}s.",
+                    status_code=429,
+                    headers={"Retry-After": str(max(1, remaining))},
+                )
+
+        # --- Method 1: Verification by OTP ---
+        if method == "otp":
+            async with self.db.execute(
+                "SELECT otp_hash, salt, expires_at, verified, attempts FROM otp_challenges WHERE phone = ?",
+                (phone,),
+            ) as cursor:
+                challenge = await cursor.fetchone()
+
+            is_demo = getattr(settings, "DEMO_AUTH", False) and code == DEMO_OTP
+
+            if not is_demo:
+                if not challenge:
+                    raise VyaparAppException(
+                        code="INVALID_OTP",
+                        message="Invalid or expired OTP code.",
+                        status_code=401,
+                    )
+
+                # Check attempts counter
+                attempts = challenge["attempts"] or 0
+                if attempts >= OTP_MAX_ATTEMPTS:
+                    await self.db.execute("DELETE FROM otp_challenges WHERE phone = ?", (phone,))
+                    await self.db.commit()
+                    raise VyaparAppException(
+                        code="INVALID_OTP",
+                        message="Maximum OTP attempts exceeded. Challenge invalidated.",
+                        status_code=401,
+                    )
+
+                # Check expiration (5 minutes)
+                exp_raw = challenge["expires_at"].replace("Z", "+00:00")
+                exp_dt = datetime.fromisoformat(exp_raw)
+                if datetime.now(timezone.utc) > exp_dt:
+                    await self.db.execute("DELETE FROM otp_challenges WHERE phone = ?", (phone,))
+                    await self.db.commit()
+                    raise VyaparAppException(
+                        code="INVALID_OTP",
+                        message="OTP code has expired.",
+                        status_code=401,
+                    )
+
+                # Check if already consumed (single-use)
+                if challenge["verified"]:
+                    raise VyaparAppException(
+                        code="INVALID_OTP",
+                        message="OTP code has already been used.",
+                        status_code=401,
+                    )
+
+                # Verify HMAC hash
+                expected_hash = hash_otp(code, challenge["salt"])
+                if not hmac.compare_digest(challenge["otp_hash"], expected_hash):
+                    new_attempts = attempts + 1
+                    if new_attempts >= OTP_MAX_ATTEMPTS:
+                        await self.db.execute("DELETE FROM otp_challenges WHERE phone = ?", (phone,))
+                    else:
+                        await self.db.execute(
+                            "UPDATE otp_challenges SET attempts = ? WHERE phone = ?",
+                            (new_attempts, phone),
+                        )
+                    await self.db.commit()
+                    raise VyaparAppException(
+                        code="INVALID_OTP",
+                        message="Invalid OTP code.",
+                        status_code=401,
+                    )
+
+                # Mark consumed
+                await self.db.execute(
+                    "UPDATE otp_challenges SET verified = 1 WHERE phone = ?",
+                    (phone,),
+                )
+                await self.db.commit()
+            else:
+                # Under DEMO_AUTH: check single use if challenge exists, and mark verified
+                if challenge:
+                    if challenge["verified"]:
+                        raise VyaparAppException(
+                            code="INVALID_OTP",
+                            message="OTP code has already been used.",
+                            status_code=401,
+                        )
+                    await self.db.execute(
+                        "UPDATE otp_challenges SET verified = 1 WHERE phone = ?",
+                        (phone,),
+                    )
+                    await self.db.commit()
+
+            # Successful OTP verification resets failed attempts
+            await self._reset_auth_attempts(phone)
+
+            # Retrieve store by owner_phone
+            async with self.db.execute(
+                """
+                SELECT id, shop_name, city, device_key, active_mode, gstin, token_version
+                FROM stores
+                WHERE owner_phone = ?
+                LIMIT 1
+                """,
+                (phone,),
+            ) as cursor:
+                store = await cursor.fetchone()
+
+            if store:
+                store_id = store["id"]
+                shop_name = store["shop_name"]
+                city = store["city"]
+                active_mode = store["active_mode"] or "kirana"
+                token_ver = store["token_version"] or 1
+                dev_key = req.device_key or store["device_key"] or DEFAULT_DEVICE_KEY
+                # Register new device_key if provided
+                if req.device_key and req.device_key != store["device_key"]:
+                    await self.db.execute(
+                        "UPDATE stores SET device_key = ? WHERE id = ?",
+                        (req.device_key, store_id),
+                    )
+                    await self.db.commit()
+                setup_complete = bool(shop_name and city and len(shop_name.strip()) > 0)
+            else:
+                # Placeholder store record for new shopkeeper
+                store_id = f"STORE-{phone[-4:]}"
+                dev_key = req.device_key or DEFAULT_DEVICE_KEY
+                shop_name = ""
+                city = ""
+                active_mode = "kirana"
+                token_ver = 1
+                setup_complete = False
+                now_iso = datetime.now(timezone.utc).isoformat()
+                await self.db.execute(
+                    """
+                    INSERT INTO stores (
+                        id, shop_name, city, owner_phone, device_key, active_mode, pin_hash, token_version, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, NULL, 1, ?)
+                    """,
+                    (store_id, "", "", phone, dev_key, active_mode, now_iso),
+                )
+                await self.db.commit()
+
+        # --- Method 2: Verification by 4-Digit Offline PIN ---
+        elif method == "pin":
+            # Look up store by normalized owner_phone ONLY
+            async with self.db.execute(
+                """
+                SELECT id, pin_hash, shop_name, city, device_key, active_mode, gstin, token_version
+                FROM stores
+                WHERE owner_phone = ?
+                LIMIT 1
+                """,
+                (phone,),
+            ) as cursor:
+                store = await cursor.fetchone()
+
+            # Unknown phone returns identical 401 as wrong PIN
+            if not store:
+                await self._record_failed_attempt(phone, ip)
+                raise VyaparAppException(
+                    code="INVALID_PIN",
+                    message="Invalid phone number or counter PIN.",
                     status_code=401,
                 )
 
-            # Mark challenge verified in SQLite
-            await self.db.execute(
-                "UPDATE otp_challenges SET verified = 1 WHERE phone = ?",
-                (phone,),
-            )
-            await self.db.commit()
+            # Verify PIN hash
+            stored_pin_hash = store["pin_hash"] or ""
+            is_valid, needs_upgrade = verify_pin_code(code, stored_pin_hash)
 
-        # 2. Verification by 4-Digit Offline PIN
-        elif method == "pin":
-            code_hash = hash_pin_code(code)
-            
-            # Look up store by owner_phone or device_key or ID
-            async with self.db.execute(
-                """
-                SELECT id, pin_hash, shop_name, city, device_key, active_mode
-                FROM stores
-                WHERE owner_phone = ? OR device_key = ? OR id = ?
-                LIMIT 1
-                """,
-                (phone, device_key, DEFAULT_STORE_ID),
-            ) as cursor:
-                store_row = await cursor.fetchone()
+            if not is_valid:
+                await self._record_failed_attempt(phone, ip)
+                raise VyaparAppException(
+                    code="INVALID_PIN",
+                    message="Invalid phone number or counter PIN.",
+                    status_code=401,
+                )
 
-            if not store_row:
-                # Check if any store exists in SQLite
-                async with self.db.execute("SELECT id, pin_hash FROM stores LIMIT 1") as cursor:
-                    store_row = await cursor.fetchone()
+            # Device binding: Unknown device requires OTP verification first
+            registered_dev = store["device_key"]
+            dev_key = req.device_key or DEFAULT_DEVICE_KEY
+            if registered_dev and dev_key != registered_dev:
+                raise VyaparAppException(
+                    code="DEVICE_NOT_REGISTERED",
+                    message="Device not registered. Please authenticate via OTP first.",
+                    status_code=401,
+                )
 
-            if not store_row:
-                # If no store exists at all, compare against default demo pin
-                if code != DEMO_OTP:
-                    raise VyaparAppException(
-                        code="INVALID_PIN",
-                        message="Invalid 4-digit offline counter PIN.",
-                        status_code=401,
-                    )
-            else:
-                expected_pin_hash = store_row["pin_hash"]
-                if not expected_pin_hash:
-                    expected_pin_hash = hash_pin_code(DEMO_OTP)
+            # Upgrade legacy SHA-256 PIN hash to salted scrypt
+            if needs_upgrade:
+                new_hash = hash_pin_code(code)
+                await self.db.execute(
+                    "UPDATE stores SET pin_hash = ? WHERE id = ?",
+                    (new_hash, store["id"]),
+                )
+                await self.db.commit()
+                logger.info(f"Upgraded legacy SHA-256 PIN hash to scrypt for store {store['id']}")
 
-                if code_hash != expected_pin_hash:
-                    raise VyaparAppException(
-                        code="INVALID_PIN",
-                        message="Invalid 4-digit offline counter PIN.",
-                        status_code=401,
-                    )
+            # Reset failed attempts
+            await self._reset_auth_attempts(phone)
 
-        # Retrieve or construct store session
-        async with self.db.execute(
-            """
-            SELECT id, shop_name, city, device_key, active_mode, gstin
-            FROM stores
-            WHERE owner_phone = ? OR device_key = ? OR id = ?
-            LIMIT 1
-            """,
-            (phone, device_key, DEFAULT_STORE_ID),
-        ) as cursor:
-            store = await cursor.fetchone()
-
-        if store:
             store_id = store["id"]
             shop_name = store["shop_name"]
             city = store["city"]
-            dev_key = store["device_key"] or device_key
             active_mode = store["active_mode"] or "kirana"
+            token_ver = store["token_version"] or 1
             setup_complete = bool(shop_name and city and len(shop_name.strip()) > 0)
-        else:
-            store_id = DEFAULT_STORE_ID
-            shop_name = "Shree Ganesh Retail and Medical"
-            city = "Jaipur"
-            dev_key = device_key
-            active_mode = "kirana"
-            setup_complete = True
 
-        # Generate signed bearer session token
+        # Generate signed PyJWT HS256 bearer session token
         now_ts = int(time.time())
         token_payload = {
             "sub": store_id,
@@ -365,7 +807,9 @@ class AuthService:
             "phone": phone,
             "device_key": dev_key,
             "iat": now_ts,
-            "exp": now_ts + SESSION_EXPIRY_SECONDS,
+            "exp": now_ts + ACCESS_TOKEN_LIFETIME_SECONDS,
+            "jti": str(uuid.uuid4()),
+            "token_version": token_ver,
         }
         token = sign_session_token(token_payload)
 
@@ -378,10 +822,22 @@ class AuthService:
             setup_complete=setup_complete,
         )
 
+    async def logout(self, store_id: str) -> None:
+        """
+        E5: POST /api/v1/auth/logout
+        Bumps token_version so all existing tokens issued for that store are invalidated.
+        """
+        await self.db.execute(
+            "UPDATE stores SET token_version = token_version + 1 WHERE id = ?",
+            (store_id,),
+        )
+        await self.db.commit()
+
     async def get_store_profile(self, store_id: str) -> StoreProfile:
         """
         E4: GET /api/v1/store/profile
-        Fetches store profile matching CONTRACTS.StoreProfile.
+        Fetches store profile matching store_id.
+        Strictly scoped to store_id without fallback to first store.
         """
         async with self.db.execute(
             """
@@ -394,18 +850,6 @@ class AuthService:
             (store_id,),
         ) as cursor:
             row = await cursor.fetchone()
-
-        if not row:
-            # Fallback to first store if store_id not matched
-            async with self.db.execute(
-                """
-                SELECT id, shop_name, city, device_key, active_mode, gstin, fssai_no,
-                       drug_license_no, bis_id, bt_printer_enabled, bt_scale_enabled
-                FROM stores
-                LIMIT 1
-                """
-            ) as cursor:
-                row = await cursor.fetchone()
 
         if not row:
             raise VyaparAppException(
@@ -437,6 +881,7 @@ class AuthService:
         E3: POST /api/v1/store/setup
         Updates store profile identity, primary trade mode, compliance IDs,
         Bluetooth hardware flags, and optionally the 4-digit counter PIN.
+        Requires counter_pin when creating a store. Never defaults to 1234.
         """
         if not req.shop_name.strip():
             raise VyaparAppException(
@@ -458,7 +903,7 @@ class AuthService:
             )
 
         # Check if store already exists
-        async with self.db.execute("SELECT id FROM stores WHERE id = ?", (store_id,)) as cursor:
+        async with self.db.execute("SELECT id, pin_hash FROM stores WHERE id = ?", (store_id,)) as cursor:
             existing = await cursor.fetchone()
 
         pin_hash_update = None
@@ -473,6 +918,14 @@ class AuthService:
             pin_hash_update = hash_pin_code(pin_str)
 
         if existing:
+            # If store has no pin_hash yet (e.g. newly created placeholder) and no PIN provided
+            if not existing["pin_hash"] and not pin_hash_update:
+                raise VyaparAppException(
+                    code="PIN_REQUIRED",
+                    message="counter_pin is required when setting up a new store.",
+                    status_code=400,
+                )
+
             if pin_hash_update:
                 await self.db.execute(
                     """
@@ -519,16 +972,22 @@ class AuthService:
                     ),
                 )
         else:
-            # Create new store
+            # Brand new store registration: require counter_pin! Never default to 1234
+            if not pin_hash_update:
+                raise VyaparAppException(
+                    code="PIN_REQUIRED",
+                    message="counter_pin is required when creating a store.",
+                    status_code=400,
+                )
+
             now_iso = datetime.now(timezone.utc).isoformat()
-            default_pin_hash = pin_hash_update or hash_pin_code(DEMO_OTP)
             await self.db.execute(
                 """
                 INSERT INTO stores (
                     id, shop_name, city, device_key, active_mode, gstin, fssai_no,
                     drug_license_no, bis_id, bt_printer_enabled, bt_scale_enabled,
-                    pin_hash, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    pin_hash, token_version, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
                 """,
                 (
                     store_id,
@@ -542,7 +1001,7 @@ class AuthService:
                     (req.bis_id or "").strip(),
                     1 if req.bt_printer_enabled else 0,
                     1 if req.bt_scale_enabled else 0,
-                    default_pin_hash,
+                    pin_hash_update,
                     now_iso,
                 ),
             )

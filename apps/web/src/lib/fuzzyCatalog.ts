@@ -762,7 +762,10 @@ export function calculateBaseUnits(params: {
   let baseQty = safeQty;
   let explanation = "";
 
-  if (uLower === "strip" || pLower === "strip") {
+  if (uLower === bLower && bLower !== "") {
+    baseQty = safeQty;
+    explanation = `${safeQty} ${unit} = ${baseQty} Base ${formatUnitName(baseUnit, baseQty)}`;
+  } else if (uLower === "strip" || pLower === "strip") {
     baseQty = safeQty * safePackSize;
     explanation = `${safeQty} Strip x ${safePackSize} Tabs = ${baseQty} Base Tablets`;
   } else if (uLower === "peti" || pLower === "peti") {
@@ -805,14 +808,15 @@ function formatUnitName(unit: string, qty: number): string {
 }
 
 /**
- * Initializes catalog pool from Dexie DB or API endpoint E5.
+ * Initializes catalog pool using the hybrid model:
+ * 1. Immediately loads offline Dexie cache so search & verification work instantly with zero delay.
+ * 2. Asynchronously reconciles with online /api/v1/catalog/skus so the catalog is 100% accurate.
  */
 export async function initCatalogFromDbOrApi(): Promise<SkuItem[]> {
   try {
     const cached = await dexieDb.skus.toArray();
     if (cached && cached.length > 0) {
       catalogPool = cached;
-      return catalogPool;
     }
   } catch {
     // Dexie might be uninitialized in test or SSR
@@ -828,9 +832,24 @@ export async function initCatalogFromDbOrApi(): Promise<SkuItem[]> {
       return catalogPool;
     }
   } catch {
-    // API not reachable, fallback to master seed
+    // API not reachable, fallback to cached items or master seed
   }
 
-  catalogPool = [...MASTER_SEED_SKUS];
+  if (catalogPool.length === 0) {
+    catalogPool = [...MASTER_SEED_SKUS];
+  }
   return catalogPool;
+}
+
+/**
+ * Inserts or updates a SKU in the in-memory catalogPool so searchCatalog() and
+ * lookupByBarcode() immediately reflect newly added or restocked items.
+ */
+export function upsertCatalogSku(sku: SkuItem): void {
+  const idx = catalogPool.findIndex((s) => s.sku_id === sku.sku_id);
+  if (idx >= 0) {
+    catalogPool[idx] = sku;
+  } else {
+    catalogPool = [sku, ...catalogPool];
+  }
 }

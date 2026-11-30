@@ -2,6 +2,7 @@ import sqlite3
 import aiosqlite
 from typing import AsyncGenerator
 from apps.api.app.core.config import settings
+from apps.api.app.core.migrations import apply_migrations
 
 # Enforce 30.0s connect timeout for SQLite WAL concurrency
 DEFAULT_CONNECT_TIMEOUT = 30.0
@@ -59,3 +60,4 @@ async def init_db_schema(conn: aiosqlite.Connection) -> None:
             """
         )
     await conn.commit()
+    await apply_migrations(conn)

@@ -1,7 +1,19 @@
+"use client";
+
 import * as React from "react";
 import { VyaparEmblem } from "@/components/ui/VyaparEmblem";
 import { StoreModeSwitcher } from "@/components/ui/StoreModeSwitcher";
 import { usePosStore } from "@/store/posStore";
+import { useAuthStore } from "@/store/authStore";
+import {
+  getFailedReceipts,
+  getUnsyncedReceipts,
+  retryFailedReceipt,
+  discardPendingReceipt,
+  type PendingReceipt,
+} from "@/lib/dexieDb";
+import { flushPending } from "@/lib/syncQueue";
+import { isDemoMode } from "@/lib/demoFixtures";
 import { cn } from "@/lib/utils";
 
 export interface TopStatusBarProps {
@@ -14,19 +26,101 @@ export interface TopStatusBarProps {
 
 export function TopStatusBar({
   className,
-  shopName = "Shree Ganesh Retail and Medical",
-  counterLabel = "Counter #1",
-  deviceKey = "EDL-POS-JAIPUR-04",
+  shopName: propShopName,
+  counterLabel: propCounterLabel,
+  deviceKey: propDeviceKey,
   onOpenSettings,
 }: TopStatusBarProps) {
   const offlineMode = usePosStore((state) => state.offlineMode);
   const setOfflineMode = usePosStore((state) => state.setOfflineMode);
+  const syncPendingCount = usePosStore((state) => state.syncPendingCount);
+  const refreshPendingCount = usePosStore((state) => state.refreshPendingCount);
+  const addToast = usePosStore((state) => state.addToast);
+
+  const storeShopName = useAuthStore((state) => state.shopName);
+  const storeCounterLabel = useAuthStore((state) => state.counterLabel);
+  const storeDeviceKey = useAuthStore((state) => state.deviceKey);
+
+  const shopName = propShopName ?? (storeShopName || (isDemoMode() ? "Shree Ganesh Retail and Medical" : "VyaparVoice POS"));
+  const counterLabel = propCounterLabel ?? (storeCounterLabel || "Counter #1");
+  const deviceKey = propDeviceKey ?? (storeDeviceKey || "");
+
+  const [isSyncing, setIsSyncing] = React.useState(false);
+  const [isQueueOpen, setIsQueueOpen] = React.useState(false);
+  const [unsyncedReceipts, setUnsyncedReceipts] = React.useState<PendingReceipt[]>([]);
+  const [failedReceipts, setFailedReceipts] = React.useState<PendingReceipt[]>([]);
+
+  const loadQueueDetails = React.useCallback(async () => {
+    try {
+      const [unsynced, failed] = await Promise.all([
+        getUnsyncedReceipts(),
+        getFailedReceipts(),
+      ]);
+      setUnsyncedReceipts(unsynced);
+      setFailedReceipts(failed);
+      await refreshPendingCount();
+    } catch {
+      // Ignore Dexie errors in SSR/test environments without IndexedDB
+    }
+  }, [refreshPendingCount]);
+
+  React.useEffect(() => {
+    loadQueueDetails();
+  }, [loadQueueDetails, syncPendingCount]);
+
+  const handleSyncNow = async () => {
+    if (isSyncing) return;
+    setIsSyncing(true);
+    try {
+      const result = await flushPending({ retryFailed: true, reconcileData: true });
+      await loadQueueDetails();
+      if (result.syncedCount > 0) {
+        addToast({
+          type: "info",
+          title: "Sync Complete",
+          message: `Synced ${result.syncedCount} offline ${result.syncedCount === 1 ? "receipt" : "receipts"}.`,
+        });
+      } else if (result.failedCount > 0) {
+        addToast({
+          type: "error",
+          title: "Sync Needs Attention",
+          message: `${result.failedCount} ${result.failedCount === 1 ? "receipt" : "receipts"} failed to sync.`,
+        });
+      } else if (result.stoppedOnNetworkError) {
+        addToast({
+          type: "offline",
+          title: "Still Offline",
+          message: "Network unavailable. Pending receipts remain safely queued.",
+        });
+      }
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleRetryFailed = async (receiptId: string) => {
+    await retryFailedReceipt(receiptId);
+    await loadQueueDetails();
+    await handleSyncNow();
+  };
+
+  const handleDiscardFailed = async (receiptId: string) => {
+    await discardPendingReceipt(receiptId);
+    await loadQueueDetails();
+    addToast({
+      type: "info",
+      title: "Receipt Discarded",
+      message: `Removed failed offline receipt ${receiptId.slice(0, 8)} from queue.`,
+    });
+  };
+
+  const totalAttentionCount = Math.max(syncPendingCount, unsyncedReceipts.length);
 
   return (
     <header
       role="banner"
       className={cn(
-        "w-full bg-surface border-b border-text/10 px-md py-2.5",
+        "w-full bg-surface border-b border-text/10 px-md py-2.5 relative",
         "flex flex-wrap items-center justify-between gap-3 select-none",
         className
       )}
@@ -42,10 +136,19 @@ export function TopStatusBar({
             <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-primary/10 text-primary font-semibold shrink-0">
               {counterLabel}
             </span>
+            {isDemoMode() && (
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-bold uppercase">
+                DEMO
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2 text-xs text-text/60 font-mono">
-            <span>{deviceKey}</span>
-            <span>•</span>
+            {deviceKey && (
+              <>
+                <span>{deviceKey}</span>
+                <span>•</span>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setOfflineMode(!offlineMode)}
@@ -53,12 +156,12 @@ export function TopStatusBar({
               className="text-[11px] font-mono hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
             >
               {offlineMode ? (
-                <span className="text-error font-semibold">
-                  Offline SQLite (Local Edge)
+                <span className="text-error font-semibold" data-testid="status-offline">
+                  Offline Mode (Queued)
                 </span>
               ) : (
-                <span className="text-secondary font-semibold">
-                  100% Offline SQLite - Zero Lag
+                <span className="text-secondary font-semibold" data-testid="status-online">
+                  Online • Edge Ready
                 </span>
               )}
             </button>
@@ -66,8 +169,48 @@ export function TopStatusBar({
         </div>
       </div>
 
-      {/* Mode Switcher & Store Setup CTA */}
-      <div className="flex items-center gap-2 ml-auto">
+      {/* Mode Switcher, Sync Queue Badge & Store Setup CTA */}
+      <div className="flex items-center gap-2 ml-auto flex-wrap">
+        {totalAttentionCount > 0 && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                loadQueueDetails();
+                setIsQueueOpen((prev) => !prev);
+              }}
+              data-testid="pending-sync-badge"
+              aria-label={`Pending offline receipts: ${totalAttentionCount}`}
+              aria-expanded={isQueueOpen}
+              className={cn(
+                "min-h-[36px] px-2.5 py-1 rounded-full font-mono text-xs font-bold flex items-center gap-1.5 cursor-pointer border transition-colors",
+                failedReceipts.length > 0
+                  ? "bg-error/15 text-error border-error/30"
+                  : "bg-amber-500/15 text-amber-700 border-amber-500/30"
+              )}
+            >
+              <span className="w-2 h-2 rounded-full bg-current" />
+              <span>{`${totalAttentionCount} pending`}</span>
+              {failedReceipts.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded bg-error text-white text-[10px]">
+                  {`${failedReceipts.length} failed`}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSyncNow}
+              disabled={isSyncing}
+              data-testid="btn-sync-now"
+              aria-label="Sync now"
+              className="min-h-[36px] px-2.5 py-1 rounded-md bg-primary text-surface font-mono text-xs font-bold hover:bg-primary/90 disabled:opacity-50 cursor-pointer transition-colors"
+            >
+              {isSyncing ? "Syncing..." : "Sync now"}
+            </button>
+          </div>
+        )}
+
         <StoreModeSwitcher />
 
         {onOpenSettings && (
@@ -75,7 +218,6 @@ export function TopStatusBar({
             type="button"
             onClick={onOpenSettings}
             aria-label="Open Store Setup and Compliance"
-            // Minimum 44x44px touch target (NFR3)
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md border border-text/15 bg-surface text-text/70 hover:text-text hover:bg-text/5 cursor-pointer transition-all duration-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <svg
@@ -101,6 +243,87 @@ export function TopStatusBar({
           </button>
         )}
       </div>
+
+      {/* Pending / Failed Sync Queue Popover */}
+      {isQueueOpen && (
+        <div
+          role="dialog"
+          aria-label="Offline Sync Queue"
+          data-testid="sync-queue-popover"
+          className="w-full mt-2 p-3 rounded-lg bg-background border border-text/15 shadow-md flex flex-col gap-2"
+        >
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-xs font-bold uppercase text-text">
+              Offline Receipt Queue ({unsyncedReceipts.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsQueueOpen(false)}
+              className="text-xs font-mono text-text/60 hover:text-text px-2 py-1 cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+
+          {unsyncedReceipts.length === 0 ? (
+            <p className="text-xs text-text/60 font-mono">All receipts synced.</p>
+          ) : (
+            <div className="flex flex-col gap-2 max-h-60 overflow-y-auto">
+              {unsyncedReceipts.map((r) => (
+                <div
+                  key={r.receipt_id}
+                  data-testid={`queued-receipt-${r.receipt_id}`}
+                  className="p-2 rounded border border-text/10 bg-surface flex items-center justify-between gap-2 text-xs font-mono"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={cn(
+                          "px-1.5 py-0.5 rounded text-[10px] font-bold uppercase",
+                          r.status === "failed"
+                            ? "bg-error/15 text-error"
+                            : "bg-amber-500/15 text-amber-700"
+                        )}
+                      >
+                        {r.status}
+                      </span>
+                      <span className="font-bold truncate">
+                        {r.mode.toUpperCase()} • {r.payment_mode.toUpperCase()}
+                      </span>
+                    </div>
+                    {r.last_error && (
+                      <p className="text-[11px] text-error mt-0.5 truncate">
+                        {r.last_error}
+                      </p>
+                    )}
+                  </div>
+
+                  {r.status === "failed" && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleRetryFailed(r.receipt_id)}
+                        data-testid={`btn-retry-${r.receipt_id}`}
+                        className="px-2 py-1 rounded bg-primary text-surface text-[11px] font-bold cursor-pointer hover:bg-primary/90"
+                      >
+                        Retry
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDiscardFailed(r.receipt_id)}
+                        data-testid={`btn-discard-${r.receipt_id}`}
+                        className="px-2 py-1 rounded bg-error/15 text-error text-[11px] font-bold cursor-pointer hover:bg-error/25"
+                      >
+                        Discard
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </header>
   );
 }

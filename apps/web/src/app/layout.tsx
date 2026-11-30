@@ -27,7 +27,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
@@ -35,8 +35,16 @@ export default function RootLayout({
           href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
           rel="stylesheet"
         />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var clean=function(){document.querySelectorAll('[fdprocessedid]').forEach(function(el){el.removeAttribute('fdprocessedid');});};if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',clean,{once:true});}else{clean();}}catch(e){}})();`,
+          }}
+        />
       </head>
-      <body className="antialiased min-h-screen bg-background text-text font-base selection:bg-accent selection:text-white">
+      <body
+        suppressHydrationWarning
+        className="antialiased min-h-screen bg-background text-text font-base selection:bg-accent selection:text-white"
+      >
         <AppShell>{children}</AppShell>
       </body>
     </html>

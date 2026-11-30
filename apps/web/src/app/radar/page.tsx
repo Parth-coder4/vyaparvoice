@@ -7,9 +7,13 @@ import { ToastHost } from "@/components/ui/ToastHost";
 import { RadarAlertCard, type RadarAlertItem } from "@/components/radar/RadarAlertCard";
 import { usePosStore } from "@/store/posStore";
 import { apiClient } from "@/lib/apiClient";
+import { cacheSkus, dexieDb, type SkuItem } from "@/lib/dexieDb";
+import { MASTER_SEED_SKUS } from "@/lib/fuzzyCatalog";
+import { isDemoMode } from "@/lib/demoFixtures";
 import { cn } from "@/lib/utils";
 
 export type FilterMode = "all" | "kirana" | "medical" | "electrical";
+export type StockViewFilter = "complete" | "in_stock" | "low_or_oos" | "alerts";
 
 const DEFAULT_EXPIRY_ALERTS: RadarAlertItem[] = [
   {
@@ -93,13 +97,22 @@ const DEFAULT_LOW_STOCK_ALERTS: RadarAlertItem[] = [
 
 export default function InventoryRadarPage() {
   const [selectedFilter, setSelectedFilter] = React.useState<FilterMode>("all");
+  const [stockViewFilter, setStockViewFilter] = React.useState<StockViewFilter>("complete");
   const [searchQuery, setSearchQuery] = React.useState<string>("");
-  const [expiryAlerts, setExpiryAlerts] = React.useState<RadarAlertItem[]>(DEFAULT_EXPIRY_ALERTS);
-  const [lowStockAlerts, setLowStockAlerts] = React.useState<RadarAlertItem[]>(DEFAULT_LOW_STOCK_ALERTS);
-  const [referenceDate, setReferenceDate] = React.useState<string>("23 Nov 2026");
+  const [catalogSkus, setCatalogSkus] = React.useState<SkuItem[]>(() =>
+    isDemoMode() ? MASTER_SEED_SKUS : []
+  );
+  const [expiryAlerts, setExpiryAlerts] = React.useState<RadarAlertItem[]>(() =>
+    isDemoMode() ? DEFAULT_EXPIRY_ALERTS : []
+  );
+  const [lowStockAlerts, setLowStockAlerts] = React.useState<RadarAlertItem[]>(() =>
+    isDemoMode() ? DEFAULT_LOW_STOCK_ALERTS : []
+  );
+  const [referenceDate, setReferenceDate] = React.useState<string>("");
 
   const toastReturn = usePosStore((state) => state.toastReturn);
   const addToast = usePosStore((state) => state.addToast);
+  const offlineMode = usePosStore((state) => state.offlineMode);
 
   // Sync with E11 API if available
   React.useEffect(() => {
@@ -135,6 +148,38 @@ export default function InventoryRadarPage() {
     };
   }, [selectedFilter]);
 
+  // Fetch complete store inventory (online /api/v1/catalog/skus -> Dexie cache fallback)
+  React.useEffect(() => {
+    let isMounted = true;
+    async function fetchCatalogInventory() {
+      try {
+        const cached = await dexieDb.skus.toArray();
+        if (isMounted && cached && cached.length > 0) {
+          setCatalogSkus(cached);
+        }
+      } catch {
+        // Dexie unavailable in SSR/tests
+      }
+
+      try {
+        const res = await apiClient.get<{ items: SkuItem[] }>("/api/v1/catalog/skus");
+        if (isMounted && res.data?.items) {
+          setCatalogSkus(res.data.items);
+          try {
+            await cacheSkus(res.data.items);
+          } catch {}
+        }
+      } catch {
+        // Offline fallback keeps Dexie / demo catalog
+      }
+    }
+
+    fetchCatalogInventory();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   // Handler for Mark Return (E12)
   const handleMarkReturn = async (item: RadarAlertItem) => {
     try {
@@ -145,22 +190,27 @@ export default function InventoryRadarPage() {
         qty: item.stock_base_qty,
         unit: item.quick_restock_unit,
       });
-    } catch {
-      // Offline fallback
+
+      setExpiryAlerts((prev) =>
+        prev.map((alert) =>
+          alert.sku_id === item.sku_id && alert.batch_no === item.batch_no
+            ? { ...alert, is_returned: true }
+            : alert
+        )
+      );
+
+      toastReturn({
+        skuName: item.sku_name,
+        batchNo: item.batch_no,
+      });
+    } catch (err) {
+      addToast({
+        type: "error",
+        title: "Return Action Failed",
+        message: err instanceof Error ? err.message : "Could not mark return. Please try again when online.",
+        duration: 4000,
+      });
     }
-
-    setExpiryAlerts((prev) =>
-      prev.map((alert) =>
-        alert.sku_id === item.sku_id && alert.batch_no === item.batch_no
-          ? { ...alert, is_returned: true }
-          : alert
-      )
-    );
-
-    toastReturn({
-      skuName: item.sku_name,
-      batchNo: item.batch_no,
-    });
   };
 
   // Handler for WhatsApp Alert (E12)
@@ -191,28 +241,33 @@ export default function InventoryRadarPage() {
         qty,
         unit: item.quick_restock_unit,
       });
-    } catch {
-      // Offline fallback
+
+      setLowStockAlerts((prev) =>
+        prev.map((alert) =>
+          alert.sku_id === item.sku_id
+            ? {
+                ...alert,
+                stock_base_qty: alert.stock_base_qty + qty,
+                is_restocked: true,
+              }
+            : alert
+        )
+      );
+
+      addToast({
+        type: "ocr",
+        title: "Quick Restock Committed",
+        message: `Restocked ${item.sku_name}: +${qty} ${item.quick_restock_unit} from ${item.distributor_name || "distributor"}`,
+        duration: 4000,
+      });
+    } catch (err) {
+      addToast({
+        type: "error",
+        title: "Quick Restock Failed",
+        message: err instanceof Error ? err.message : "Could not commit quick restock. Please try again when online.",
+        duration: 4000,
+      });
     }
-
-    setLowStockAlerts((prev) =>
-      prev.map((alert) =>
-        alert.sku_id === item.sku_id
-          ? {
-              ...alert,
-              stock_base_qty: alert.stock_base_qty + qty,
-              is_restocked: true,
-            }
-          : alert
-      )
-    );
-
-    addToast({
-      type: "ocr",
-      title: "Quick Restock Committed",
-      message: `Restocked ${item.sku_name}: +${qty} ${item.quick_restock_unit} from ${item.distributor_name || "distributor"}`,
-      duration: 4000,
-    });
   };
 
   // Filtering by Mode & Search Term (SEARCH_FILTER)
@@ -234,11 +289,42 @@ export default function InventoryRadarPage() {
   const filteredExpiry = filterByModeAndSearch(expiryAlerts);
   const filteredLowStock = filterByModeAndSearch(lowStockAlerts);
 
+  const filteredInventory = React.useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return catalogSkus.filter((sku) => {
+      const matchesMode =
+        selectedFilter === "all" || sku.mode.toLowerCase() === selectedFilter.toLowerCase();
+      const matchesSearch =
+        !query ||
+        sku.name.toLowerCase().includes(query) ||
+        sku.sku_id.toLowerCase().includes(query) ||
+        (sku.salt_name && sku.salt_name.toLowerCase().includes(query)) ||
+        (sku.hinglish_aliases || []).some((a) => a.toLowerCase().includes(query));
+      const matchesStock =
+        stockViewFilter === "in_stock"
+          ? sku.stock_base_qty > 0
+          : stockViewFilter === "low_or_oos"
+          ? sku.stock_base_qty <= sku.reorder_level
+          : true;
+      return matchesMode && matchesSearch && matchesStock;
+    });
+  }, [catalogSkus, searchQuery, selectedFilter, stockViewFilter]);
+
+  const inStockCount = catalogSkus.filter((s) => s.stock_base_qty > 0).length;
+  const outOfStockCount = catalogSkus.filter((s) => s.stock_base_qty <= 0).length;
+
   const filterOptions: { id: FilterMode; label: string }[] = [
     { id: "all", label: "All" },
     { id: "kirana", label: "Kirana" },
     { id: "medical", label: "Medical" },
     { id: "electrical", label: "Electrical" },
+  ];
+
+  const stockViewOptions: { id: StockViewFilter; label: string }[] = [
+    { id: "complete", label: "Complete Stock" },
+    { id: "in_stock", label: "In Stock" },
+    { id: "low_or_oos", label: "Low / OOS" },
+    { id: "alerts", label: "Alerts Only" },
   ];
 
   return (
@@ -247,6 +333,15 @@ export default function InventoryRadarPage() {
       <ToastHost />
 
       <main className="flex-1 w-full max-w-md mx-auto px-4 pt-3 pb-24 space-y-4">
+        {offlineMode && (
+          <div
+            role="status"
+            data-testid="radar-offline-banner"
+            className="p-2.5 rounded-xl bg-error/10 border border-error/30 text-error font-mono text-xs font-bold text-center"
+          >
+            Offline mode active — Radar actions are disabled until back online.
+          </div>
+        )}
         {/* Header Title & Reference Date Banner */}
         <div className="space-y-1">
           <div className="flex items-center justify-between">
@@ -348,7 +443,110 @@ export default function InventoryRadarPage() {
               );
             })}
           </div>
+
+          {/* Stock Status Filter Pills */}
+          <div
+            role="toolbar"
+            aria-label="Stock status filters"
+            className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1"
+          >
+            {stockViewOptions.map((opt) => {
+              const isSelected = stockViewFilter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => setStockViewFilter(opt.id)}
+                  className={cn(
+                    "min-h-[38px] px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold whitespace-nowrap transition-all cursor-pointer",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary",
+                    isSelected
+                      ? "bg-secondary text-white shadow-sm"
+                      : "bg-surface text-text/70 border border-text/15 hover:bg-text/5 hover:text-text"
+                  )}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </section>
+
+        {/* Complete Store Inventory Section (shown unless Alerts Only is selected) */}
+        {stockViewFilter !== "alerts" && (
+          <section aria-labelledby="complete-inventory-heading" className="space-y-3">
+            <div className="flex items-center justify-between px-0.5">
+              <h2
+                id="complete-inventory-heading"
+                className="text-xs uppercase font-bold tracking-wider text-primary"
+              >
+                Complete Store Stock
+              </h2>
+              <span className="font-mono text-[11px] text-text/70 font-semibold">
+                {filteredInventory.length} SKUs • {inStockCount} In Stock • {outOfStockCount} OOS
+              </span>
+            </div>
+
+            {filteredInventory.length > 0 ? (
+              <div className="space-y-2">
+                {filteredInventory.map((sku) => {
+                  const isOos = sku.stock_base_qty <= 0;
+                  const isLow = !isOos && sku.stock_base_qty <= sku.reorder_level;
+                  const packDisplay =
+                    sku.base_unit === "g" && sku.pack_unit === "kg"
+                      ? `${(sku.stock_base_qty / 1000).toFixed(2).replace(/\.00$/, "")} kg (${sku.stock_base_qty} g)`
+                      : sku.pack_size > 1 && sku.pack_unit
+                      ? `${sku.stock_base_qty} ${sku.base_unit} (${Math.floor(sku.stock_base_qty / sku.pack_size)} ${sku.pack_unit})`
+                      : `${sku.stock_base_qty} ${sku.base_unit}`;
+
+                  return (
+                    <div
+                      key={sku.sku_id}
+                      data-testid={`inventory-row-${sku.sku_id}`}
+                      className="p-3 rounded-xl bg-surface border border-text/10 shadow-sm flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-text truncate">
+                            {sku.name}
+                          </span>
+                          <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-text/5 text-text/70 shrink-0">
+                            {sku.mode}
+                          </span>
+                        </div>
+                        <div className="text-xs font-mono text-text/70 mt-0.5">
+                          Available: <strong className="text-text">{packDisplay}</strong>
+                          {sku.batches && sku.batches.length > 0 && (
+                            <span className="ml-2 text-text/50">
+                              • Batch {sku.batches[0].batch_no}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <span
+                        className={cn(
+                          "text-[10px] font-mono font-bold px-2 py-1 rounded-full shrink-0 uppercase",
+                          isOos
+                            ? "bg-error/15 text-error"
+                            : isLow
+                            ? "bg-amber-500/15 text-amber-700"
+                            : "bg-secondary/15 text-secondary"
+                        )}
+                      >
+                        {isOos ? "Out of Stock" : isLow ? "Low Stock" : "In Stock"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="p-4 rounded-xl bg-surface border border-dashed border-text/20 text-center text-xs text-text/60">
+                No inventory SKUs match current search and filters.
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Section 1: Urgent FEFO Expiry Alerts */}
         <section aria-labelledby="fefo-heading" className="space-y-3">

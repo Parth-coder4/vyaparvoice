@@ -6,10 +6,9 @@ Contract Version: v1.0 (Endpoints E11, E12).
 from typing import Optional
 import aiosqlite
 from fastapi import APIRouter, Depends, Query
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from apps.api.app.core.database import get_db
-from apps.api.app.services.auth_service import verify_session_token, DEFAULT_STORE_ID
+from apps.api.app.core.security import get_current_store_id
 from apps.api.app.services.radar_service import (
     RadarService,
     RadarAlertsResponse,
@@ -18,20 +17,6 @@ from apps.api.app.services.radar_service import (
 )
 
 router = APIRouter(prefix="/api/v1/radar", tags=["radar"])
-security = HTTPBearer(auto_error=False)
-
-
-async def get_radar_store_id(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-) -> str:
-    """Extracts store_id from bearer token; defaults to STORE-001."""
-    if credentials and credentials.credentials:
-        try:
-            payload = verify_session_token(credentials.credentials)
-            return payload.get("store_id") or payload.get("sub") or DEFAULT_STORE_ID
-        except Exception:
-            pass
-    return DEFAULT_STORE_ID
 
 
 @router.get(
@@ -42,7 +27,7 @@ async def get_radar_store_id(
 async def get_radar_alerts(
     mode: Optional[str] = Query("all", description="Trade mode: all, kirana, medical, electrical"),
     window_days: int = Query(30, description="Expiry window in days"),
-    store_id: str = Depends(get_radar_store_id),
+    store_id: str = Depends(get_current_store_id),
     db: aiosqlite.Connection = Depends(get_db),
 ) -> RadarAlertsResponse:
     """
@@ -62,7 +47,7 @@ async def get_radar_alerts(
 )
 async def execute_radar_action(
     req: RadarActionRequest,
-    store_id: str = Depends(get_radar_store_id),
+    store_id: str = Depends(get_current_store_id),
     db: aiosqlite.Connection = Depends(get_db),
 ) -> RadarActionResponse:
     """

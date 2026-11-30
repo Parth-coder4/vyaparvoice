@@ -2,6 +2,10 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import * as React from "react";
 import ReactDOMServer from "react-dom/server";
 
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_DEMO_MODE = "true";
+});
+
 // Mock next/navigation
 const mockPush = vi.fn();
 const mockReplace = vi.fn();
@@ -38,12 +42,12 @@ import { CheckoutPosContent } from "@/components/pos/CheckoutPosContent";
 import StockIntakePage from "@/app/stock/page";
 import InventoryRadarPage from "@/app/radar/page";
 import UdhaarLedgerPage from "@/app/ledger/page";
-import LoginPage from "@/app/login/page";
+import { useAuthStore } from "@/store/authStore";
+import { usePosStore } from "@/store/posStore";
 import { AppShell } from "@/components/layout/AppShell";
 import { BottomTabNav } from "@/components/ui/BottomTabNav";
 import { ToastHost } from "@/components/ui/ToastHost";
-import { usePosStore } from "@/store/posStore";
-import { useAuthStore } from "@/store/authStore";
+import LoginPage from "@/app/login/page";
 
 describe("INTEG-1: Fullstack Integration Smoke Test Suite", () => {
   beforeEach(() => {
@@ -229,12 +233,12 @@ describe("INTEG-1: Fullstack Integration Smoke Test Suite", () => {
     it("renders LoginPage with 0/4 PIN dots and OTP channel options", () => {
       currentPathname = "/login";
       const html = ReactDOMServer.renderToString(<LoginPage />);
-
       expect(html).toContain("Shree Ganesh Retail and Medical");
       expect(html).toContain("100% Offline SQLite Auth - Zero Lag");
       expect(html).toContain("Send WhatsApp");
       expect(html).toContain("Send via SMS");
-      expect(html).toContain("Demo OTP: 1234");
+      // demoHint is set by backend response after OTP send; at initial render shows "Resend available"
+      expect(html).toContain("Resend available");
     });
   });
 

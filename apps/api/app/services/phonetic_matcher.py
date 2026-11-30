@@ -22,6 +22,179 @@ from apps.api.app.mocks.voice_ocr_stubs import (
 from apps.api.app.services.catalog_service import SkuItem, SkuBatch
 
 
+# --- ZERO-DEPENDENCY DEVANAGARI TO LATIN HINGLISH TRANSLITERATOR ---
+
+_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९।॥", "0123456789,,")
+
+_DEV_INDEP_VOWELS = {
+    "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
+    "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "अं": "am", "अः": "ah",
+}
+
+_DEV_MATRAS = {
+    "ा": "aa", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
+    "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
+    "ं": "n", "ँ": "n", "ः": "h", "्": "", "़": "",
+}
+
+_DEV_CONSONANTS = {
+    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
+    "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
+    "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+    "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
+    "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
+    "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
+    "ष": "sh", "स": "s", "ह": "h",
+    "क़": "q", "ख़": "kh", "ग़": "gh", "ज़": "z", "ड़": "d", "ढ़": "dh", "फ़": "f",
+    "ऑ": "o", "ॉ": "o", "ऍ": "e", "ॅ": "e",
+}
+
+_DEV_WORD_OVERRIDES = {
+    "और": "aur",
+    "तथा": "tatha",
+    "चीनी": "chini",
+    "शक्कर": "sakkar",
+    "नारियल": "nariyal",
+    "तेल": "tel",
+    "नमक": "namak",
+    "आटा": "aata",
+    "मैगी": "maggi",
+    "पार्ले": "parle",
+    "बिस्किट": "biscuit",
+    "चाय": "chai",
+    "पत्ती": "patti",
+    "पाव": "paav",
+    "आधा": "aadha",
+    "आधी": "aadhi",
+    "डेढ़": "dedh",
+    "ढाई": "dhai",
+    "सवा": "sava",
+    "पौने": "paune",
+    "एक": "ek",
+    "दो": "do",
+    "तीन": "teen",
+    "चार": "chaar",
+    "पांच": "paanch",
+    "पाँच": "paanch",
+    "छह": "chhah",
+    "सात": "saat",
+    "आठ": "aath",
+    "नौ": "nau",
+    "दस": "das",
+    "पंद्रह": "pandrah",
+    "बीस": "bees",
+    "तीस": "tees",
+    "चालीस": "chaalis",
+    "पचास": "pachaas",
+    "सौ": "sau",
+    "हजार": "hazaar",
+    "हज़ार": "hazaar",
+    "किलो": "kilo",
+    "ग्राम": "gram",
+    "लीटर": "litre",
+    "मीटर": "meter",
+    "गोली": "goli",
+    "गोलियां": "goliya",
+    "पत्ता": "patta",
+    "पेटी": "peti",
+    "पैकेट": "packet",
+    "वाला": "wala",
+    "वाली": "wali",
+    "वाले": "wale",
+    "रुपये": "rupaye",
+    "रुपए": "rupaye",
+    "खाते": "khate",
+    "खाता": "khata",
+    "उधार": "udhaar",
+    "बाकी": "baki",
+    "में": "mein",
+    "मे": "mein",
+    "के": "ke",
+    "का": "ka",
+    "की": "ki",
+    "हटा": "hata",
+    "हटाओ": "hatao",
+    "निकाल": "nikal",
+    "वापस": "wapas",
+    "नहीं": "nahi",
+    "नही": "nahi",
+    "करो": "karo",
+    "दो": "do",
+    "तार": "taar",
+    "सरसों": "sarso",
+    "सरसो": "sarso",
+    "कैश": "cash",
+    "नकद": "cash",
+    "यूपीआई": "upi",
+    "राजू": "raju",
+}
+
+
+def transliterate_devanagari_to_latin(text: str) -> str:
+    """
+    Zero-dependency Devanagari -> Latin Hinglish transliterator.
+    Preserves ASCII characters while converting Devanagari words, digits, and danda.
+    """
+    if not text:
+        return text
+    s = text.translate(_DEVANAGARI_DIGITS)
+    # Fast path: no Devanagari block characters
+    if not any("\u0900" <= ch <= "\u097F" for ch in s):
+        return s
+
+    tokens = re.split(r"(\s+|[,\.;!?])", s)
+    out_tokens: List[str] = []
+    for tok in tokens:
+        if not tok or not any("\u0900" <= ch <= "\u097F" for ch in tok):
+            out_tokens.append(tok)
+            continue
+        if tok in _DEV_WORD_OVERRIDES:
+            out_tokens.append(_DEV_WORD_OVERRIDES[tok])
+            continue
+
+        chars = list(tok)
+        res: List[str] = []
+        i = 0
+        n = len(chars)
+        while i < n:
+            ch = chars[i]
+            # Handle nukta combinations (e.g. क़, ज़, फ़)
+            if i + 1 < n and chars[i + 1] == "़":
+                combo = ch + "़"
+                if combo in _DEV_CONSONANTS:
+                    ch = combo
+                    i += 1
+            if ch in _DEV_INDEP_VOWELS:
+                res.append(_DEV_INDEP_VOWELS[ch])
+                i += 1
+            elif ch in _DEV_CONSONANTS:
+                res.append(_DEV_CONSONANTS[ch])
+                next_ch = chars[i + 1] if i + 1 < n else ""
+                if next_ch == "्":
+                    # Halant suppresses inherent 'a'
+                    i += 2
+                elif next_ch in _DEV_MATRAS:
+                    res.append(_DEV_MATRAS[next_ch])
+                    i += 2
+                    # Handle trailing anusvara/chandrabindu after matra
+                    if i < n and chars[i] in ("ं", "ँ"):
+                        res.append("n")
+                        i += 1
+                else:
+                    # Inherent 'a' except word-final consonant
+                    if i + 1 < n and chars[i + 1] in _DEV_CONSONANTS | _DEV_INDEP_VOWELS:
+                        res.append("a")
+                    i += 1
+            elif ch in _DEV_MATRAS:
+                res.append(_DEV_MATRAS[ch])
+                i += 1
+            else:
+                res.append(ch)
+                i += 1
+        out_tokens.append("".join(res))
+    return "".join(out_tokens)
+
+
 # --- PYDANTIC MODELS FOR MATCHER ---
 
 class MatchCandidate(BaseModel):
@@ -77,8 +250,9 @@ CANONICAL_SKUS: List[SkuItem] = [
         base_unit="g",
         pack_unit="kg",
         pack_size=1000.0,
-        mrp_paise=44,  # Rs 44/kg = 44 paise per gram
-        cost_paise=38,
+        mrp_paise=29600,
+        price_basis_qty=1000,
+        cost_paise=25600,
         gst_rate_bps=0,
         warranty_months=0,
         barcode="8901000000021",
@@ -86,7 +260,7 @@ CANONICAL_SKUS: List[SkuItem] = [
         velocity_score=98,
         stock_base_qty=85000.0,
         batches=[
-            SkuBatch(batch_id="BAT-KIR-02", batch_no="CH-2611", expiry_date="2027-11-20", qty_base=85000.0, mrp_paise=44, distributor_name="Mahalaxmi Distributors", returned_flag=False)
+            SkuBatch(batch_id="BAT-KIR-02", batch_no="CH-2611", expiry_date="2027-11-20", qty_base=85000.0, mrp_paise=29600, distributor_name="Mahalaxmi Distributors", returned_flag=False)
         ]
     ),
     SkuItem(
@@ -241,6 +415,8 @@ CANONICAL_SKUS: List[SkuItem] = [
         reorder_level=30.0,
         velocity_score=99,
         stock_base_qty=0.0,  # OUT OF STOCK (triggers Calpol 650)
+        strength="650mg",
+        dosage_form="tablet",
         batches=[]
     ),
     SkuItem(
@@ -261,6 +437,8 @@ CANONICAL_SKUS: List[SkuItem] = [
         reorder_level=20.0,
         velocity_score=94,
         stock_base_qty=120.0,  # 12 strips = 120 tabs
+        strength="650mg",
+        dosage_form="tablet",
         batches=[
             SkuBatch(batch_id="BAT-MED-02", batch_no="CAL-901", expiry_date="2027-10-31", qty_base=120.0, mrp_paise=320, distributor_name="Rajasthan Pharma Distributors", returned_flag=False)
         ]
@@ -275,7 +453,7 @@ CANONICAL_SKUS: List[SkuItem] = [
         base_unit="tab",
         pack_unit="strip",
         pack_size=10.0,
-        mrp_paise=2045,
+        mrp_paise=2010,
         cost_paise=1650,
         gst_rate_bps=1200,
         warranty_months=0,
@@ -283,8 +461,10 @@ CANONICAL_SKUS: List[SkuItem] = [
         reorder_level=20.0,
         velocity_score=87,
         stock_base_qty=40.0,
+        strength="625mg",
+        dosage_form="tablet",
         batches=[
-            SkuBatch(batch_id="BAT-MED-03", batch_no="AUG-2409", expiry_date="2027-08-31", qty_base=40.0, mrp_paise=2045, distributor_name="Rajasthan Pharma Distributors", returned_flag=False)
+            SkuBatch(batch_id="BAT-MED-03", batch_no="AUG-2409", expiry_date="2027-08-31", qty_base=40.0, mrp_paise=2010, distributor_name="Rajasthan Pharma Distributors", returned_flag=False)
         ]
     ),
     SkuItem(
@@ -412,7 +592,7 @@ CANONICAL_SKUS: List[SkuItem] = [
         base_unit="m",
         pack_unit="coil",
         pack_size=90.0,
-        mrp_paise=3800,
+        mrp_paise=3600,
         cost_paise=3100,
         gst_rate_bps=1800,
         warranty_months=24,
@@ -421,7 +601,7 @@ CANONICAL_SKUS: List[SkuItem] = [
         velocity_score=89,
         stock_base_qty=450.0,
         batches=[
-            SkuBatch(batch_id="BAT-ELE-01", batch_no="FN-2610", expiry_date="2031-10-31", qty_base=450.0, mrp_paise=3800, distributor_name="Jaipur Electrical Agency", returned_flag=False)
+            SkuBatch(batch_id="BAT-ELE-01", batch_no="FN-2610", expiry_date="2031-10-31", qty_base=450.0, mrp_paise=3600, distributor_name="Jaipur Electrical Agency", returned_flag=False)
         ]
     ),
     SkuItem(
@@ -600,6 +780,13 @@ class PhoneticMatcher:
         "goliyan": "tablet",
         "pankha": "fan",
         "batti": "bulb",
+        "aata": "atta",
+        "sabun": "soap",
+        "dawai": "medicine",
+        "biskut": "biscuit",
+        "biskuit": "biscuit",
+        "chai": "tea",
+        "patti": "tea",
     }
 
     # Brand and phonetics specific overrides
@@ -617,10 +804,17 @@ class PhoneticMatcher:
         (r"\bashirwad\b", "aashirvaad"),
         (r"\baashirwad\b", "aashirvaad"),
         (r"\bphynolex\b", "finolex"),
+        (r"\bphinolex\b", "finolex"),
+        (r"\bbiskut\b", "biscuit"),
     ]
 
-    def __init__(self, catalog: Optional[List[SkuItem]] = None):
-        self.catalog = catalog or CANONICAL_SKUS
+    def __init__(self, catalog: Optional[List[SkuItem]] = None, allow_empty: bool = False):
+        if catalog is None:
+            self.catalog = CANONICAL_SKUS
+        elif len(catalog) == 0 and not allow_empty:
+            self.catalog = CANONICAL_SKUS
+        else:
+            self.catalog = catalog
         # Pre-index catalog SKU targets for < 1ms match speeds
         self._indexed_skus = []
         for sku in self.catalog:
@@ -637,9 +831,9 @@ class PhoneticMatcher:
     @classmethod
     def normalize_phonetic(cls, text: str) -> str:
         """
-        Normalize Indian Hinglish speech-to-text tokens to standardized forms.
+        Normalize Indian Hinglish (including Devanagari) speech-to-text tokens to standardized forms.
         """
-        s = text.lower().strip()
+        s = transliterate_devanagari_to_latin(text).lower().strip()
         # Replace hyphens with space (e.g. Parle-G -> Parle G)
         s = s.replace("-", " ")
         # Remove special characters except alphanumeric, dot, space
@@ -818,7 +1012,12 @@ class PhoneticMatcher:
                 else:
                     tri_inter = len(q_tri & t_tri)
                     tri_score = (2.0 * tri_inter) / (len(q_tri) + len(t_tri)) if (q_tri or t_tri) else 0.0
-                    token_overlap = len(q_tokens & t_tokens) / len(q_tokens) if q_tokens else 0.0
+                    # Symmetric Dice/F1 token overlap prevents 1-word queries from scoring 1.0 on long names
+                    token_overlap = (
+                        (2.0 * len(q_tokens & t_tokens)) / (len(q_tokens) + len(t_tokens))
+                        if (q_tokens and t_tokens)
+                        else 0.0
+                    )
 
                     sub_boost = 0.0
                     if q_norm in t_norm or t_norm in q_norm:

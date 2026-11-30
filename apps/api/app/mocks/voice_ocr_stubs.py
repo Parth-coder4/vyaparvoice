@@ -14,13 +14,14 @@ from fastapi import APIRouter
 StoreMode = Literal["kirana", "medical", "electrical"]
 PaymentMode = Literal["cash", "upi", "udhaar"]
 StockUnit = Literal["kg", "g", "L", "ml", "pkt", "peti", "strip", "tab", "coil", "m", "pcs"]
-ScheduleClass = Literal["NONE", "OTC", "H", "H1"]
+ScheduleClass = Literal["NONE", "OTC", "H", "H1", "X"]
 
 
 # --- SCHEMAS (Pydantic v2 Models) ---
 
 class VoiceLineDelta(BaseModel):
     action: Literal["add", "update", "remove", "undo"]
+    mode: Literal["set", "increment"] = "increment"
     sku_id: str
     sku_name: str
     qty_input: float
@@ -51,6 +52,7 @@ class SaltSubstituteOption(BaseModel):
     strips_in_stock: int
     mrp_paise: int
     prompt_hi: str
+    requires_prescription_confirmation: bool = False
 
 
 class VoiceParseRequest(BaseModel):
@@ -83,6 +85,23 @@ class VoiceTtsResponse(BaseModel):
     fallback_browser_tts: bool = False
 
 
+class VoiceRepriceRequest(BaseModel):
+    mode: StoreMode
+    sku_id: str
+    qty: float
+    unit: StockUnit
+
+
+class VoiceRepriceResponse(BaseModel):
+    sku_id: str
+    qty_input: float
+    unit_input: StockUnit
+    qty_base: float
+    base_unit: StockUnit
+    unit_price_paise: int
+    line_total_paise: int
+
+
 class OcrParseRequest(BaseModel):
     mode: StoreMode
     image_b64: Optional[str] = None
@@ -100,6 +119,8 @@ class OcrItem(BaseModel):
     line_total_paise: int
     hsn_code: Optional[str] = None
     gst_rate_bps: Optional[int] = None
+    batch_no: Optional[str] = None
+    expiry_date: Optional[str] = None
 
 
 class OcrBillDraft(BaseModel):

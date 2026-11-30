@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { usePosStore } from "@/store/posStore";
 import { cn } from "@/lib/utils";
 
 export interface RadarAlertItem {
@@ -38,6 +39,7 @@ export function RadarAlertCard({
   onQuickRestock,
   className,
 }: RadarAlertCardProps) {
+  const offlineMode = usePosStore((state) => state.offlineMode);
   const [isRestockOpen, setIsRestockOpen] = React.useState(false);
   const [restockQty, setRestockQty] = React.useState<number>(item.quick_restock_qty || 10);
   const [isReturned, setIsReturned] = React.useState(item.is_returned || false);
@@ -230,12 +232,13 @@ export function RadarAlertCard({
         <div className="mt-3.5 pt-2.5 border-t border-text/10 flex items-center justify-end gap-2">
           <button
             type="button"
-            disabled={isReturned}
+            disabled={isReturned || offlineMode}
+            title={offlineMode ? "Disabled while offline" : undefined}
             onClick={handleReturnClick}
             aria-label={`Mark Return for ${item.sku_name}`}
             className={cn(
-              "min-h-[44px] px-3.5 py-2 rounded-lg font-bold text-xs flex items-center gap-1.5 transition-all",
-              isReturned
+              "min-h-[44px] px-3.5 py-2 rounded-lg font-bold text-xs flex items-center gap-1.5 transition-all disabled:opacity-50",
+              isReturned || offlineMode
                 ? "bg-text/5 text-text/40 cursor-not-allowed border border-text/10"
                 : "bg-error text-white hover:bg-error/90 active:scale-95 shadow-sm"
             )}
@@ -270,11 +273,13 @@ export function RadarAlertCard({
               </span>
               <button
                 type="button"
+                disabled={offlineMode}
+                title={offlineMode ? "Disabled while offline" : undefined}
                 onClick={() => setIsRestockOpen(true)}
                 aria-expanded={isRestockOpen}
                 aria-label={`Quick Restock ${item.sku_name}`}
                 className={cn(
-                  "min-h-[44px] px-4 py-2 rounded-lg font-bold text-xs flex items-center gap-1.5 transition-all",
+                  "min-h-[44px] px-4 py-2 rounded-lg font-bold text-xs flex items-center gap-1.5 transition-all disabled:opacity-50",
                   isRestocked
                     ? "bg-secondary text-white hover:bg-secondary/90"
                     : "bg-primary text-white hover:bg-primary/90 active:scale-95 shadow-sm"
@@ -344,9 +349,11 @@ export function RadarAlertCard({
                 <div className="flex flex-col justify-end pt-5">
                   <button
                     type="button"
+                    disabled={offlineMode}
+                    title={offlineMode ? "Disabled while offline" : undefined}
                     onClick={handleCommitRestock}
                     aria-label={`Commit Restock ${restockQty} ${item.quick_restock_unit}`}
-                    className="min-h-[44px] px-4 py-2 rounded-lg font-bold text-xs bg-secondary text-white hover:bg-secondary/90 active:scale-95 shadow-sm flex items-center gap-1.5 transition-all"
+                    className="min-h-[44px] px-4 py-2 rounded-lg font-bold text-xs bg-secondary text-white hover:bg-secondary/90 active:scale-95 shadow-sm flex items-center gap-1.5 transition-all disabled:opacity-50"
                   >
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />

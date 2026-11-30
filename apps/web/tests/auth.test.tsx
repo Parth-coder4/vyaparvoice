@@ -2,6 +2,10 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import * as React from "react";
 import ReactDOMServer from "react-dom/server";
 
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_DEMO_MODE = "true";
+});
+
 // Mock next/navigation for headless Node test environment
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -31,6 +35,7 @@ describe("VyaparVoice Merchant Auth & Store Setup Gate (AUTH-1)", () => {
       storeProfile: null,
       authMethod: "otp",
       phone: "98230 41198",
+      demoHint: "Demo OTP: 1234 | Resend in 30s",
       otpCooldownSec: 0,
       isLoading: false,
       error: null,
@@ -137,7 +142,9 @@ describe("VyaparVoice Merchant Auth & Store Setup Gate (AUTH-1)", () => {
       expect(html).toContain('aria-label="OTP digit 4"');
       expect(html).toContain("Send WhatsApp");
       expect(html).toContain("Send via SMS");
-      expect(html).toContain("Demo OTP: 1234 | Resend in 30s");
+      // demoHint is populated after backend /auth/otp/send responds with demo_hint;
+      // at initial SSR render (before OTP is sent) it shows "Resend available".
+      expect(html).toContain("Resend available");
     });
   });
 

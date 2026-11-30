@@ -7,20 +7,23 @@ import {
   autoFillFromSku,
   addLocalAlias,
   calculateBaseUnits,
+  upsertCatalogSku,
   type SkuItem,
   type StoreMode,
   type StockUnit,
 } from "@/lib/fuzzyCatalog";
 import { usePosStore } from "@/store/posStore";
 import { useAuthStore } from "@/store/authStore";
-import { apiClient } from "@/lib/apiClient";
-import { dexieDb } from "@/lib/dexieDb";
+import { apiClient, ApiError } from "@/lib/apiClient";
+import { dexieDb, incrementLocalStock, savePendingMutation } from "@/lib/dexieDb";
+import { triggerAutoSync } from "@/lib/syncQueue";
 import { cn } from "@/lib/utils";
 
 export interface ManualStockSheetProps {
   open: boolean;
   onClose: () => void;
   initialMode?: StoreMode;
+  initialBarcode?: string;
   onSuccess?: (res: any) => void;
 }
 
@@ -28,9 +31,10 @@ export function ManualStockSheet({
   open,
   onClose,
   initialMode = "kirana",
+  initialBarcode = "",
   onSuccess,
 }: ManualStockSheetProps) {
-  const { addToast } = usePosStore();
+  const { addToast, offlineMode } = usePosStore();
   const { storeProfile } = useAuthStore();
 
   const [mode, setMode] = React.useState<StoreMode>(initialMode);
@@ -115,12 +119,21 @@ export function ManualStockSheet({
   );
 
   // Submission & Validation
+  const [barcodeInput, setBarcodeInput] = React.useState<string>(initialBarcode);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [validationErrors, setValidationErrors] = React.useState<Record<string, string>>({});
   const [apiError, setApiError] = React.useState<string | null>(null);
 
+  React.useEffect(() => {
+    if (initialBarcode) {
+      setBarcodeInput(initialBarcode);
+      setSelectedSkuId(null);
+    }
+  }, [initialBarcode]);
+
   // Reset or initialize defaults when mode changes
   React.useEffect(() => {
+    setSelectedSkuId(null);
     setSearchQuery("");
     setSearchResults([]);
     setShowDropdown(false);
@@ -296,84 +309,120 @@ export function ManualStockSheet({
     }
 
     setIsSubmitting(true);
-    try {
-      const batchNo =
-        mode === "medical"
-          ? batchNoMedical
-          : mode === "electrical"
-          ? serialLot || "BAT-ELE-NEW"
-          : "BAT-KIR-MANUAL";
+    const batchNo =
+      mode === "medical"
+        ? batchNoMedical
+        : mode === "electrical"
+        ? serialLot || "BAT-ELE-NEW"
+        : "BAT-KIR-MANUAL";
 
-      const expiryDate =
-        mode === "medical"
-          ? expiryMedical.includes("-")
-            ? expiryMedical
-            : `20${expiryMedical.split("/")[1] || "27"}-${expiryMedical.split("/")[0] || "12"}-28`
-          : expiryKirana || "2027-12-31";
+    const normalizeExpiry = (raw: string, fallback: string): string => {
+      const val = (raw || "").trim();
+      if (!val) return fallback;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(val)) return val;
+      if (/^\d{4}-\d{2}$/.test(val)) return `${val}-28`;
+      if (/^\d{2}\/\d{2}$/.test(val)) {
+        const [mm, yy] = val.split("/");
+        return `20${yy}-${mm}-28`;
+      }
+      return fallback;
+    };
 
-      const intakePayload = {
-        source: "manual",
-        mode,
-        distributor_name: "Self / Manual Stock Inward",
-        items: [
+    const expiryDate =
+      mode === "medical"
+        ? normalizeExpiry(expiryMedical, "2027-04-28")
+        : normalizeExpiry(expiryKirana, "2027-12-31");
+
+    const gstRateBps = mode === "electrical" ? 1800 : mode === "medical" ? 1200 : 500;
+    const resolvedSkuId = selectedSkuId || `SKU-MAN-${Date.now().toString().slice(-6)}`;
+    const cleanBarcode = barcodeInput.trim();
+    const aliases = voiceAlias
+      ? [itemName.toLowerCase(), voiceAlias.toLowerCase()]
+      : [itemName.toLowerCase()];
+
+    const intakePayload = {
+      source: "manual",
+      mode,
+      distributor_name: "Self / Manual Stock Inward",
+      items: [
+        {
+          sku_id: resolvedSkuId,
+          sku_name: itemName,
+          qty: qtyInput,
+          unit: selectedUnit,
+          pack_unit: packUnit,
+          pack_size: packSize,
+          qty_base: mathPreview.baseQty,
+          base_unit: baseUnit,
+          batch_no: batchNo,
+          expiry_date: expiryDate,
+          mrp_paise: mrpPaise,
+          cost_paise: costPaise,
+          gst_rate_bps: gstRateBps,
+          price_basis_qty: 1,
+          barcode: cleanBarcode || undefined,
+          warranty_months: mode === "electrical" ? warrantyMonths : 0,
+          schedule_class: mode === "medical" && isScheduleH ? "H" : "NONE",
+          salt_name: mode === "medical" ? saltComposition : "",
+          hinglish_aliases: aliases,
+        },
+      ],
+    };
+
+    const buildLocalSku = (finalSkuId: string): SkuItem => ({
+      sku_id: finalSkuId,
+      mode,
+      name: itemName,
+      hinglish_aliases: aliases,
+      salt_name: mode === "medical" ? saltComposition : "",
+      schedule_class: mode === "medical" && isScheduleH ? "H" : "NONE",
+      base_unit: baseUnit as StockUnit,
+      pack_unit: packUnit as StockUnit,
+      pack_size: packSize,
+      mrp_paise: mrpPaise,
+      cost_paise: costPaise,
+      gst_rate_bps: gstRateBps,
+      warranty_months: mode === "electrical" ? warrantyMonths : 0,
+      barcode: cleanBarcode,
+      reorder_level: 10,
+      velocity_score: 80,
+      stock_base_qty: mathPreview.baseQty,
+      batches: [
+        {
+          batch_id: `BAT-${Date.now()}`,
+          batch_no: batchNo,
+          expiry_date: expiryDate,
+          qty_base: mathPreview.baseQty,
+          mrp_paise: mrpPaise,
+          distributor_name: "Self / Manual Stock Inward",
+          returned_flag: false,
+        },
+      ],
+    });
+
+    const persistLocally = async (finalSkuId: string) => {
+      const localSku = buildLocalSku(finalSkuId);
+      upsertCatalogSku(localSku);
+      try {
+        await incrementLocalStock([
           {
-            sku_id: selectedSkuId || `SKU-MAN-${Date.now().toString().slice(-6)}`,
-            sku_name: itemName,
-            qty: qtyInput,
-            unit: selectedUnit,
-            pack_unit: packUnit,
-            pack_size: packSize,
-            qty_base: mathPreview.baseQty,
-            base_unit: baseUnit,
+            sku_id: finalSkuId,
+            qty: mathPreview.baseQty,
             batch_no: batchNo,
             expiry_date: expiryDate,
             mrp_paise: mrpPaise,
-            cost_paise: costPaise,
-            warranty_months: mode === "electrical" ? warrantyMonths : 0,
-            schedule_class: mode === "medical" && isScheduleH ? "H" : "NONE",
-            salt_name: mode === "medical" ? saltComposition : "",
-            aliases: voiceAlias ? [voiceAlias] : [],
+            skuData: localSku,
           },
-        ],
-      };
-
-      const res = await apiClient.post<any>("/api/v1/stock/intake/commit", intakePayload);
-
-      // Local Dexie caching for offline-first integrity
-      try {
-        await dexieDb.skus.put({
-          sku_id: intakePayload.items[0].sku_id,
-          mode,
-          name: itemName,
-          hinglish_aliases: voiceAlias ? [voiceAlias] : [],
-          salt_name: mode === "medical" ? saltComposition : "",
-          schedule_class: mode === "medical" && isScheduleH ? "H" : "NONE",
-          base_unit: baseUnit as StockUnit,
-          pack_unit: packUnit as StockUnit,
-          pack_size: packSize,
-          mrp_paise: mrpPaise,
-          cost_paise: costPaise,
-          gst_rate_bps: mode === "electrical" ? 1800 : mode === "medical" ? 1200 : 500,
-          warranty_months: mode === "electrical" ? warrantyMonths : 0,
-          barcode: "",
-          reorder_level: 10,
-          velocity_score: 80,
-          stock_base_qty: mathPreview.baseQty,
-          batches: [
-            {
-              batch_id: `BAT-${Date.now()}`,
-              batch_no: batchNo,
-              expiry_date: expiryDate,
-              qty_base: mathPreview.baseQty,
-              mrp_paise: mrpPaise,
-              distributor_name: "Self / Manual Stock Inward",
-              returned_flag: false,
-            },
-          ],
-        });
+        ]);
       } catch {
         // Safe in node test
       }
+    };
+
+    try {
+      const res = await apiClient.post<any>("/api/v1/stock/intake/commit", intakePayload);
+      const committedSkuId = res.data?.updated_sku_ids?.[0] || resolvedSkuId;
+      await persistLocally(committedSkuId);
 
       // Hinglish confirmation toast
       addToast({
@@ -388,16 +437,31 @@ export function ManualStockSheet({
       }
       onClose();
     } catch (err: any) {
-      // In offline edge or test mode, perform graceful degradation
-      setApiError(err?.message || "Edge sync degraded. Stock cached locally in Dexie.");
+      const isClientValidationErr =
+        err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 401;
+      if (isClientValidationErr) {
+        setApiError(err.message || "Validation failed. Please check your stock fields.");
+        return;
+      }
+
+      // Hybrid offline fallback: persist locally and queue mutation for automated cloud sync
+      await persistLocally(resolvedSkuId);
+      await savePendingMutation({
+        type: "stock_intake",
+        endpoint: "/api/v1/stock/intake/commit",
+        payload: intakePayload,
+      });
+      triggerAutoSync(300);
+
       addToast({
         type: "offline",
-        title: "Offline Stock Cached",
-        message: `Saved offline to Dexie SQLite: ${itemName} (+${mathPreview.baseQty} Base Units)`,
-        duration: 4000,
+        title: "Stock Saved Offline",
+        message: `STOCK_IN_MANUAL: ${qtyInput} ${selectedUnit} ${itemName} saved offline. Will sync with server when online.`,
+        duration: 4500,
       });
+
       if (onSuccess) {
-        onSuccess({ committed_count: 1, radar_refreshed: true });
+        onSuccess({ ledger_seq_id: "Offline-Local" });
       }
       onClose();
     } finally {
@@ -619,7 +683,7 @@ export function ManualStockSheet({
                     duration: 3000,
                   });
                 }}
-                className="h-8 px-2.5 rounded-lg bg-primary text-on-primary font-label-caps text-[10px] flex items-center gap-1 shadow-sm shrink-0"
+                className="h-8 px-2.5 rounded-lg bg-primary text-white font-label-caps text-[10px] flex items-center gap-1 shadow-sm shrink-0"
               >
                 Test
               </button>
@@ -640,7 +704,10 @@ export function ManualStockSheet({
                     id="kirana-item-name"
                     type="text"
                     value={itemName}
-                    onChange={(e) => setItemName(e.target.value)}
+                    onChange={(e) => {
+                      setItemName(e.target.value);
+                      setSelectedSkuId(null);
+                    }}
                     aria-describedby={validationErrors.itemName ? "kirana-name-error" : undefined}
                     className={cn(
                       "px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border text-body-sm",
@@ -766,6 +833,7 @@ export function ManualStockSheet({
                     onChange={(e) => {
                       setDrugName(e.target.value);
                       setItemName(e.target.value);
+                      setSelectedSkuId(null);
                     }}
                     aria-describedby={validationErrors.itemName ? "medical-name-error" : undefined}
                     className={cn(
@@ -918,6 +986,7 @@ export function ManualStockSheet({
                     onChange={(e) => {
                       setBrandItem(e.target.value);
                       setItemName(e.target.value);
+                      setSelectedSkuId(null);
                     }}
                     aria-describedby={validationErrors.itemName ? "ele-name-error" : undefined}
                     className={cn(
@@ -985,7 +1054,7 @@ export function ManualStockSheet({
                       className={cn(
                         "px-2.5 py-0.5 rounded-full font-label-caps text-[10px] transition-colors",
                         specChip === chip
-                          ? "bg-primary text-on-primary font-bold shadow-sm"
+                          ? "bg-primary text-white font-bold shadow-sm"
                           : "bg-surface-container text-on-surface hover:bg-surface-container-high"
                       )}
                     >
@@ -1071,6 +1140,51 @@ export function ManualStockSheet({
             </div>
           )}
 
+          {/* Shared Quantity, MRP & Barcode Row across all modes */}
+          <div className="grid grid-cols-3 gap-2 pt-1 border-t border-outline-variant/40">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="manual-shared-qty" className="font-label-caps text-[10px] text-on-surface-variant font-semibold">
+                QTY ({selectedUnit.toUpperCase()})
+              </label>
+              <input
+                id="manual-shared-qty"
+                type="number"
+                min="1"
+                step="1"
+                value={qtyInput}
+                onChange={(e) => setQtyInput(Number(e.target.value) || 0)}
+                className="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant text-body-sm font-data-mono-sm font-bold"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="manual-mrp-rs" className="font-label-caps text-[10px] text-on-surface-variant font-semibold">
+                MRP (₹)
+              </label>
+              <input
+                id="manual-mrp-rs"
+                type="number"
+                min="0"
+                step="0.5"
+                value={(mrpPaise / 100).toString()}
+                onChange={(e) => setMrpPaise(Math.max(0, Math.round((Number(e.target.value) || 0) * 100)))}
+                className="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant text-body-sm font-data-mono-sm font-bold"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="manual-barcode" className="font-label-caps text-[10px] text-on-surface-variant font-semibold">
+                BARCODE (OPT)
+              </label>
+              <input
+                id="manual-barcode"
+                type="text"
+                value={barcodeInput}
+                onChange={(e) => setBarcodeInput(e.target.value)}
+                placeholder="EAN-13 / QR"
+                className="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant text-body-sm font-data-mono-sm"
+              />
+            </div>
+          </div>
+
           {/* API Error Message */}
           {apiError && (
             <div className="p-2.5 rounded-lg bg-error-container/30 border border-error text-error text-body-sm">
@@ -1098,11 +1212,16 @@ export function ManualStockSheet({
             </span>
           </div>
 
+          {offlineMode && (
+            <p className="text-xs text-primary font-mono text-center">
+              Hybrid Edge Mode — Manual stock will be saved offline and auto-synced.
+            </p>
+          )}
           <button
             type="button"
             disabled={isSubmitting}
             onClick={handleCommit}
-            className="w-full h-12 rounded-xl bg-secondary text-on-secondary font-headline-md text-body-md font-bold flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all hover:bg-secondary-container hover:text-on-secondary-container disabled:opacity-50"
+            className="w-full h-12 rounded-xl bg-secondary text-white font-headline-md text-body-md font-bold flex items-center justify-center gap-2 shadow-md active:scale-95 transition-all hover:bg-secondary-container hover:text-on-secondary-container disabled:opacity-50"
           >
             {isSubmitting ? (
               <span className="flex items-center gap-2">

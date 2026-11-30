@@ -19,15 +19,19 @@ Constraints & Capabilities:
 import logging
 import time
 from typing import Optional, List, Dict, Any
+import aiosqlite
 import httpx
 
 from apps.api.app.core.config import settings
+from apps.api.app.services.catalog_service import CatalogService, SkuItem
 from apps.api.app.mocks.voice_ocr_stubs import (
     StoreMode,
     VoiceParseRequest,
     VoiceParseResponse,
     VoiceTtsRequest,
     VoiceTtsResponse,
+    VoiceRepriceRequest,
+    VoiceRepriceResponse,
 )
 from apps.api.app.services.catalog_service import SkuItem
 from apps.api.app.services.hinglish_parser import HinglishParser
@@ -106,32 +110,64 @@ class VoiceAiService:
             logger.warning(f"Groq Whisper transcription failed: {e}")
         return None
 
-    async def parse_voice(self, req: VoiceParseRequest) -> VoiceParseResponse:
+    async def _load_store_parser(
+        self,
+        store_id: Optional[str],
+        db: Optional[aiosqlite.Connection],
+    ) -> HinglishParser:
+        """
+        Loads store-scoped SKUs from SQLite when db & store_id are provided so voice
+        parsing strictly reflects the merchant's actual inventory.
+        """
+        if db is None or not store_id:
+            return self.offline_parser
+        try:
+            catalog_res = await CatalogService(db).get_skus(store_id=store_id)
+            return HinglishParser(catalog=catalog_res.items, allow_empty=True)
+        except Exception as exc:
+            logger.warning("Failed to load store-scoped catalog for %s: %s", store_id, exc)
+            return self.offline_parser
+
+    async def parse_voice(
+        self,
+        req: VoiceParseRequest,
+        store_id: Optional[str] = None,
+        db: Optional[aiosqlite.Connection] = None,
+    ) -> VoiceParseResponse:
         """
         Parses voice input into structured deltas, clarifications, or substitutes.
         Gracefully defaults to offline_fallback parser when external keys are absent.
         """
         t0 = time.perf_counter()
         raw_transcript = req.transcript or ""
+        used_cloud_asr = False
 
         # Step 1: If audio_b64 is passed, attempt cloud ASR if GROQ_API_KEY is present
         if req.audio_b64 and not raw_transcript:
             asr_text = await self._transcribe_audio_groq(req.audio_b64, req.mode)
             if asr_text:
                 raw_transcript = asr_text
+                used_cloud_asr = True
+            else:
+                latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+                return VoiceParseResponse(
+                    normalized_transcript="",
+                    latency_ms=latency_ms,
+                    engine_mode="offline_fallback",
+                    deltas=[],
+                    tts_reply_hi="Offline mode mein audio transcribe nahi ho saka. Kripya browser mic ya typing ka upyog karein.",
+                )
 
-        # Step 2: Check if cloud keys are present
-        has_cloud_keys = bool(settings.GROQ_API_KEY or settings.GEMINI_API_KEY)
-
-        # Step 3: Run deterministic parser
+        # Step 2: Run deterministic parser against store-scoped inventory
         # Always run deterministic parser for C2 Zero-LLM-Arithmetic compliance!
         try:
-            offline_res = self.offline_parser.parse_command(
+            parser = await self._load_store_parser(store_id, db)
+            offline_res = parser.parse_command(
                 transcript=raw_transcript,
                 mode=req.mode,
                 cart_snapshot=req.cart_snapshot,
             )
-            engine_mode = "cloud" if has_cloud_keys else "offline_fallback"
+            engine_mode = "cloud" if used_cloud_asr else "offline_fallback"
             latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
 
             return VoiceParseResponse(
@@ -205,6 +241,65 @@ class VoiceAiService:
             audio_b64=OFFLINE_DUMMY_WAV_B64,
             mime_type="audio/wav",
             fallback_browser_tts=True,
+        )
+
+    async def reprice_line_for_store(
+        self,
+        req: VoiceRepriceRequest,
+        store_id: Optional[str] = None,
+        db: Optional[aiosqlite.Connection] = None,
+    ) -> Optional[VoiceRepriceResponse]:
+        """Re-prices a cart line deterministically, falling back to store SQLite catalog for custom SKUs."""
+        canonical_res = self.reprice_line(req)
+        if canonical_res is not None:
+            return canonical_res
+
+        catalog = self.catalog
+        if db is not None and store_id:
+            try:
+                catalog = (await CatalogService(db).get_skus(store_id=store_id)).items
+            except Exception:
+                catalog = self.catalog
+        sku = next((s for s in catalog if s.sku_id == req.sku_id), None)
+        if sku is None:
+            return None
+
+        pricing = normalize_bulk_to_loose(
+            sku=sku,
+            qty_input=req.qty,
+            unit_input=req.unit,
+        )
+        return VoiceRepriceResponse(
+            sku_id=sku.sku_id,
+            qty_input=req.qty,
+            unit_input=req.unit,
+            qty_base=float(pricing["qty_base"]),
+            base_unit=str(pricing["base_unit"]),
+            unit_price_paise=int(pricing["unit_price_paise"]),
+            line_total_paise=int(pricing["line_total_paise"]),
+        )
+
+    def reprice_line(self, req: VoiceRepriceRequest) -> Optional[VoiceRepriceResponse]:
+        """
+        Deterministically re-prices a merged cart line on the server using unit_fefo_engine.
+        """
+        sku = next((s for s in self.catalog if s.sku_id == req.sku_id), None)
+        if sku is None:
+            return None
+
+        pricing = normalize_bulk_to_loose(
+            sku=sku,
+            qty_input=req.qty,
+            unit_input=req.unit,
+        )
+        return VoiceRepriceResponse(
+            sku_id=sku.sku_id,
+            qty_input=req.qty,
+            unit_input=req.unit,
+            qty_base=float(pricing["qty_base"]),
+            base_unit=pricing["base_unit"],
+            unit_price_paise=int(pricing["unit_price_paise"]),
+            line_total_paise=int(pricing["line_total_paise"]),
         )
 
 

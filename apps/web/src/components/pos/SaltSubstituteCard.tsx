@@ -78,6 +78,12 @@ export function SaltSubstituteCard({
 
       {/* Assistant Suggestion Box */}
       <div className="p-3 rounded-md bg-surface border border-medical/25 text-left text-sm space-y-1">
+        {sub.requires_prescription_confirmation && (
+          <div className="mb-2 p-1.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-xs font-semibold flex items-center gap-1.5">
+            <span>⚠️</span>
+            <span>Schedule H/H1: Requires Prescription Confirmation</span>
+          </div>
+        )}
         <p className="text-text leading-snug">
           {`Suggesting bio-equivalent OTC salt substitute: `}
           <span className="font-bold text-medical">{sub.substitute_name}</span>

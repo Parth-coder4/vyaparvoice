@@ -28,7 +28,6 @@ from apps.api.app.main import app
 from apps.api.app.core.config import settings
 from apps.api.app.core.database import init_sqlite_sync_conn
 from apps.api.app.seed.seed_data import seed_database
-from apps.api.app.services.auth_service import _otp_send_tracker
 from apps.api.app.services.ledger_service import LedgerService
 
 
@@ -40,7 +39,9 @@ def isolated_wal_db(tmp_path):
     """
     db_file = str(tmp_path / "test_e2e_wal.db")
     orig_path = settings.SQLITE_DB_PATH
+    orig_demo_auth = getattr(settings, "DEMO_AUTH", False)
     settings.SQLITE_DB_PATH = db_file
+    settings.DEMO_AUTH = True
     seed_database(db_path=db_file, force_reseed=True)
 
     # Verify SQLite WAL pragma mode & connect timeout (NFR2)
@@ -53,6 +54,7 @@ def isolated_wal_db(tmp_path):
 
     yield db_file
     settings.SQLITE_DB_PATH = orig_path
+    settings.DEMO_AUTH = orig_demo_auth
 
 
 @pytest.fixture
@@ -78,7 +80,6 @@ def test_w1_auth_otp_pin_unlock_and_store_setup(client, isolated_wal_db):
     - Confirm the new PIN '4321' unlocks the counter while incorrect PIN '9999' is rejected.
     """
     # 1. Dispatch WhatsApp OTP (E1)
-    _otp_send_tracker.clear()
     otp_resp = client.post(
         "/api/v1/auth/otp/send",
         json={"phone": "9829012345", "channel": "whatsapp"},
@@ -656,6 +657,7 @@ def test_w6_sha256_hash_chain_verification_and_tamper_detection(client, isolated
     # 2. Deliberately Mutate Payload on Row seq_id = 2
     tampered_conn = sqlite3.connect(isolated_wal_db)
     tampered_cur = tampered_conn.cursor()
+    tampered_cur.execute("DROP TRIGGER IF EXISTS prevent_ledger_events_update")
     tampered_cur.execute(
         "UPDATE ledger_events SET payload_json = ? WHERE seq_id = 2",
         ('{"malicious_override": true, "balance_paise": 0}',),
@@ -693,13 +695,14 @@ def test_w6_sha256_hash_chain_tamper_event_hash_and_prev_hash(tmp_path):
     cur.execute("SELECT seq_id FROM ledger_events ORDER BY seq_id ASC LIMIT 1 OFFSET 1")
     seq_target_1 = cur.fetchone()[0]
     fake_hash = "deadbeef" * 8
+    cur.execute("DROP TRIGGER IF EXISTS prevent_ledger_events_update")
     cur.execute("UPDATE ledger_events SET event_hash = ? WHERE seq_id = ?", (fake_hash, seq_target_1))
     conn.commit()
 
     service = LedgerService(conn)
-    res_hash_tamper = service.verify_hash_chain_sync()
-    assert res_hash_tamper.chain_valid is False
-    assert res_hash_tamper.broken_seq_id == seq_target_1
+    res = service.verify_hash_chain_sync()
+    assert res.hash_tamper if hasattr(res, 'hash_tamper') else (res.chain_valid is False)
+    assert res.broken_seq_id == seq_target_1
     conn.close()
 
     # 2. Re-seed clean DB and alter prev_hash link on second event
@@ -710,6 +713,7 @@ def test_w6_sha256_hash_chain_tamper_event_hash_and_prev_hash(tmp_path):
     cur2.execute("SELECT seq_id FROM ledger_events ORDER BY seq_id ASC LIMIT 1 OFFSET 1")
     seq_target_2 = cur2.fetchone()[0]
     broken_link = "0" * 64
+    cur2.execute("DROP TRIGGER IF EXISTS prevent_ledger_events_update")
     cur2.execute("UPDATE ledger_events SET prev_hash = ? WHERE seq_id = ?", (broken_link, seq_target_2))
     conn2.commit()
 

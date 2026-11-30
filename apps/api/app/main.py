@@ -6,7 +6,8 @@ import time
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, status
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -94,10 +95,11 @@ app = FastAPI(
 
 # CORS Middleware
 origins = settings.CORS_ORIGINS if settings.CORS_ORIGINS else ["*"]
+allow_credentials = False if origins == ["*"] or (len(origins) == 1 and origins[0] == "*") else True
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins if origins != ["*"] else ["*"],
-    allow_credentials=True,
+    allow_origins=origins,
+    allow_credentials=allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -140,10 +142,73 @@ if settings.USE_MOCK_STUBS or os.getenv("USE_MOCK_STUBS", "false").lower() in ("
     app.include_router(mock_router)
 
 
+def _is_vision_library_available() -> bool:
+    try:
+        from google import genai  # noqa: F401
+        return True
+    except ImportError:
+        pass
+    try:
+        import google.generativeai  # noqa: F401
+        return True
+    except ImportError:
+        pass
+    return False
+
+
 @app.get("/health")
 async def health_check():
-    return {
+    asr_available = bool(settings.GROQ_API_KEY)
+    vision_available = bool(settings.GEMINI_API_KEY and _is_vision_library_available())
+    tts_available = bool(settings.SARVAM_API_KEY)
+    degraded = not (asr_available and vision_available and tts_available)
+
+    health_data = {
         "status": "healthy",
-        "demo_reference_date": settings.DEMO_REFERENCE_DATE,
-        "degraded_mode": settings.GROQ_API_KEY is None and settings.GEMINI_API_KEY is None,
+        "asr_available": asr_available,
+        "vision_available": vision_available,
+        "tts_available": tts_available,
+        "degraded_mode": degraded,
     }
+    if (settings.ENVIRONMENT or "").strip().lower() == "development":
+        health_data["demo_reference_date"] = settings.DEMO_REFERENCE_DATE
+    return health_data
+
+
+@app.get("/health/ready")
+async def health_ready():
+    try:
+        conn = await get_db_connection()
+        try:
+            # 1. Check database connectivity
+            cursor = await conn.execute("SELECT 1;")
+            await cursor.fetchone()
+
+            # 2. Check schema readiness: ensure core tables exist
+            cursor = await conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('stores', 'skus', 'receipts', 'sync_outbox');"
+            )
+            rows = await cursor.fetchall()
+            existing_tables = {row[0] for row in rows}
+            required_tables = {"stores", "skus", "receipts", "sync_outbox"}
+            if not required_tables.issubset(existing_tables):
+                raise RuntimeError(f"Missing core schema tables: {required_tables - existing_tables}")
+        finally:
+            await conn.close()
+
+        return {
+            "status": "ok",
+            "database": "connected",
+            "schema_ready": True,
+            "schema_version": "v2.0",
+        }
+    except Exception as exc:
+        logger.error("Health ready check failed: %s", exc)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "status": "unavailable",
+                "database": "disconnected",
+                "detail": str(exc),
+            },
+        )

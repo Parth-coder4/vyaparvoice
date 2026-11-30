@@ -30,8 +30,10 @@ export interface VoiceOrbDockProps {
   isListening?: boolean;
   transcript?: string;
   mode?: StoreMode;
+  error?: string | null;
   onChipClick?: (chip: string) => void;
   onToggleListening?: (listening: boolean) => void;
+  onSubmitTranscript?: (text: string) => void;
 }
 
 export function VoiceOrbDock({
@@ -39,8 +41,10 @@ export function VoiceOrbDock({
   isListening: propListening,
   transcript: propTranscript,
   mode: propMode,
+  error,
   onChipClick,
   onToggleListening,
+  onSubmitTranscript,
 }: VoiceOrbDockProps = {}) {
   const storeMode = usePosStore((state) => state.activeMode);
   const storeListening = usePosStore((state) => state.isListening);
@@ -54,17 +58,40 @@ export function VoiceOrbDock({
   const isListening = propListening ?? storeListening;
   const transcript = propTranscript ?? storeTranscript;
 
+  const [typedText, setTypedText] = React.useState(transcript);
+
+  React.useEffect(() => {
+    setTypedText(transcript);
+  }, [transcript]);
+
   const chips = HINGLISH_CHIPS[activeMode] || HINGLISH_CHIPS.kirana;
 
   const handleChipClick = (chip: string) => {
     setActiveChip(chip);
     setTranscript(chip);
+    setTypedText(chip);
     onChipClick?.(chip);
   };
 
   const handleToggle = () => {
-    toggleListening();
-    onToggleListening?.(!isListening);
+    if (onToggleListening) {
+      onToggleListening(!isListening);
+    } else {
+      toggleListening();
+    }
+  };
+
+  const handleFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = typedText.trim();
+    if (!clean) return;
+    setActiveChip(null);
+    setTranscript(clean);
+    if (onSubmitTranscript) {
+      onSubmitTranscript(clean);
+    } else if (onChipClick) {
+      onChipClick(clean);
+    }
   };
 
   return (
@@ -163,31 +190,70 @@ export function VoiceOrbDock({
           )}
         </button>
 
-        {/* aria-live="polite" transcript readout */}
-        <div
-          role="region"
-          aria-live="polite"
-          aria-atomic="true"
-          className={cn(
-            "flex-1 min-h-[44px] px-3 py-2 bg-surface text-text rounded-md border border-text/10",
-            "flex items-center text-sm font-base overflow-hidden",
-            isListening && "border-accent ring-1 ring-accent/30"
-          )}
+        {/* Typeable Command Input & Submit + aria-live="polite" status */}
+        <form
+          onSubmit={handleFormSubmit}
+          className="flex-1 flex items-center gap-2 min-w-0"
         >
-          {transcript ? (
-            <span className="text-text font-medium truncate">
-              {transcript}
-            </span>
-          ) : isListening ? (
-            <span className="text-accent font-medium animate-pulse">
-              Sun rahe hain... Boliye...
-            </span>
-          ) : (
-            <span className="text-text/50 italic text-xs sm:text-sm truncate">
-              Boliye: 20 wala nariyal tel, paav chini, Raju ke khate mein...
-            </span>
-          )}
-        </div>
+          <div className="flex-1 min-w-0 flex flex-col">
+            <input
+              type="text"
+              value={typedText}
+              onChange={(e) => {
+                setTypedText(e.target.value);
+                setTranscript(e.target.value);
+              }}
+              aria-label="Type voice command or item"
+              placeholder={
+                isListening
+                  ? "Sun rahe hain... Boliye ya type karein..."
+                  : "Boliye ya type karein: 20 wala nariyal tel, paav chini..."
+              }
+              className={cn(
+                "w-full min-h-[44px] px-3 py-2 bg-surface text-text rounded-md border border-text/15",
+                "text-sm font-base placeholder:text-text/50",
+                "focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary",
+                isListening && "border-accent ring-1 ring-accent/30"
+              )}
+            />
+            <div
+              role="region"
+              aria-live="polite"
+              aria-atomic="true"
+              className={error ? "text-[11px] text-error font-medium mt-0.5 truncate" : "sr-only"}
+            >
+              {error ? error : transcript ? transcript : isListening ? "Sun rahe hain... Boliye..." : ""}
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={!typedText.trim()}
+            aria-label="Submit typed command"
+            className={cn(
+              "min-h-[44px] min-w-[44px] px-3 rounded-md shrink-0",
+              "flex items-center justify-center font-semibold text-sm transition-all",
+              "bg-primary text-surface hover:opacity-95 active:scale-95",
+              "disabled:opacity-40 disabled:cursor-not-allowed",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            )}
+          >
+            <svg
+              className="w-5 h-5"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2.2}
+                d="M5 12h14M12 5l7 7-7 7"
+              />
+            </svg>
+          </button>
+        </form>
       </div>
     </aside>
   );

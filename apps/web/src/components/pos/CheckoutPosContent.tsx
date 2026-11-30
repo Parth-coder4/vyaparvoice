@@ -5,118 +5,281 @@ import { TopStatusBar } from "@/components/ui/TopStatusBar";
 import { BottomTabNav } from "@/components/ui/BottomTabNav";
 import { VoiceOrbDock } from "@/components/ui/VoiceOrbDock";
 import { ToastHost } from "@/components/ui/ToastHost";
-import { CheckoutCart, type CartItem } from "@/components/pos/CheckoutCart";
+import { Modal } from "@/components/ui/Modal";
+import { CheckoutCart, type CartItem, type CustomerOption } from "@/components/pos/CheckoutCart";
 import { ClarificationCard } from "@/components/pos/ClarificationCard";
 import { SaltSubstituteCard } from "@/components/pos/SaltSubstituteCard";
 import { StoreSetupModal } from "@/components/pos/StoreSetupModal";
+import { ThermalReceiptCard } from "@/components/ledger/ThermalReceiptCard";
 import {
   useVoiceOrb,
   type VoiceClarification,
   type SaltSubstituteOption,
   type VoiceClarificationOption,
+  type VoiceLineDelta,
   type VoiceParseResponse,
+  type VoiceRepriceResponse,
 } from "@/hooks/useVoiceOrb";
 import { usePosStore, type StoreMode } from "@/store/posStore";
 import { useAuthStore } from "@/store/authStore";
-import { apiClient } from "@/lib/apiClient";
+import {
+  apiClient,
+  ApiError,
+  type CheckoutCommitPayload,
+  type CheckoutItem,
+  type CheckoutReceiptResponse,
+} from "@/lib/apiClient";
+import {
+  dexieDb,
+  savePendingReceipt,
+  decrementLocalStock,
+  cacheCustomers,
+  getCachedCustomers,
+  updateLocalCustomerBalance,
+  type ReceiptTrack,
+} from "@/lib/dexieDb";
+import { DEMO_CUSTOMER, isDemoMode } from "@/lib/demoFixtures";
+import { triggerAutoSync } from "@/lib/syncQueue";
 import { cn } from "@/lib/utils";
-
-// Mode-specific initial demo carts matching contracts W1, W2, W3
-export const DEFAULT_CARTS: Record<StoreMode, CartItem[]> = {
-  kirana: [
-    {
-      sku_id: "SKU-KIR-COCONUT-20",
-      sku_name: "Nariyal Tel (20 wala)",
-      qty: 1,
-      unit: "pkt",
-      unit_price_paise: 2000,
-      line_total_paise: 2000,
-      mode: "kirana",
-      confidence: 0.99,
-      remaining_base_qty: 48,
-    },
-    {
-      sku_id: "SKU-KIR-SUGAR-PAAV",
-      sku_name: "Chini Loose",
-      qty: 0.25,
-      unit: "kg",
-      unit_price_paise: 29600,
-      line_total_paise: 7400,
-      mode: "kirana",
-      loose_breakdown: "Aadha Kilo (Paav / 250g)",
-      confidence: 0.98,
-      remaining_base_qty: 38500,
-    },
-  ],
-  medical: [
-    {
-      sku_id: "SKU-MED-AUG-625",
-      sku_name: "Augmentin 625 Duo",
-      qty: 4,
-      unit: "tab",
-      unit_price_paise: 2040,
-      line_total_paise: 8160,
-      mode: "medical",
-      schedule_class: "H",
-      batch_no: "AUG-2409",
-      expiry_date: "08/27",
-      loose_breakdown: "4 of 10 tabs",
-      confidence: 0.95,
-      remaining_base_qty: 6,
-    },
-  ],
-  electrical: [
-    {
-      sku_id: "SKU-ELE-FIN-25",
-      sku_name: "Finolex 2.5mm FR Wire (Red)",
-      qty: 15,
-      unit: "m",
-      unit_price_paise: 4500,
-      line_total_paise: 67500,
-      mode: "electrical",
-      warranty_months: 24,
-      remaining_base_qty: 75,
-      reel_total_m: 90,
-      confidence: 0.94,
-    },
-  ],
-};
-
-export const DEFAULT_CLARIFICATION: VoiceClarification = {
-  prompt_hi: "Havells MCB: 16 Amp ya 32 Amp? Kaunsa rating chahiye?",
-  confidence: 0.78,
-  options: [
-    {
-      sku_id: "SKU-ELE-HAV-MCB-16A",
-      label: "16A Single Pole",
-      rating: "16A",
-      mrp_paise: 18500,
-      in_stock: true,
-    },
-    {
-      sku_id: "SKU-ELE-HAV-MCB-32A",
-      label: "32A Double Pole",
-      rating: "32A",
-      mrp_paise: 22000,
-      in_stock: true,
-    },
-  ],
-};
-
-export const DEFAULT_SALT_SUBSTITUTE: SaltSubstituteOption = {
-  requested_sku: "Dolo 650",
-  salt_name: "Paracetamol 650mg",
-  substitute_sku_id: "SKU-MED-CALPOL-650",
-  substitute_name: "Calpol 650",
-  strips_in_stock: 12,
-  mrp_paise: 3200,
-  prompt_hi:
-    "Dolo 650 stock mein nahi hai. Kya same salt Calpol 650 (12 strip stock mein) add karein?",
-};
 
 export interface CheckoutPosContentProps {
   mode?: StoreMode;
   offlineMode?: boolean;
+}
+
+function generateClientReceiptId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `rcpt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function buildCartItemFromDelta(delta: VoiceLineDelta, mode: StoreMode): CartItem {
+  return {
+    sku_id: delta.sku_id,
+    sku_name: delta.sku_name,
+    qty: delta.qty_input,
+    unit: delta.unit_input,
+    unit_price_paise: delta.unit_price_paise,
+    line_total_paise: delta.line_total_paise,
+    mode,
+    batch_no: delta.batch_no,
+    expiry_date: delta.expiry_date,
+    schedule_class: delta.schedule_class,
+    warranty_months: delta.warranty_months,
+    remaining_base_qty: delta.remaining_base_qty,
+    confidence: delta.confidence,
+  };
+}
+
+export interface ApplyVoiceParsedParams {
+  response: VoiceParseResponse;
+  activeMode: StoreMode;
+  customers: CustomerOption[];
+  isOffline?: boolean;
+}
+
+/**
+ * Applies a VoiceParseResponse to posStore with strict cart semantics:
+ * - Never mutates cart on clarification responses (confidence < 0.85) or low-confidence deltas
+ * - Applies customer_name & payment_mode only when matching an existing Khata customer
+ * - Handles remove (with not-in-cart toast), increment (server-repriced), set/update, and undo via history stack
+ */
+export async function applyVoiceParsedResponse({
+  response,
+  activeMode,
+  customers,
+  isOffline = false,
+}: ApplyVoiceParsedParams): Promise<void> {
+  const store = usePosStore.getState();
+
+  // 5. Never mutate the cart from a clarification response (confidence below 0.85)
+  if (response.clarification) {
+    store.setPendingClarification(response.clarification);
+    if (response.clarification.confidence < 0.85) {
+      return;
+    }
+  }
+
+  if (response.salt_substitute) {
+    store.setPendingSubstitute(response.salt_substitute);
+  }
+
+  // 4. Apply customer_name and payment_mode only if they match an existing khata customer
+  if (response.customer_name) {
+    const normalizedTarget = response.customer_name.trim().toLowerCase();
+    const match = customers.find(
+      (c) => c.name.trim().toLowerCase() === normalizedTarget
+    );
+    if (match) {
+      store.setSelectedCustomerId(match.customer_id);
+      if (response.payment_mode) {
+        store.setPaymentMode(response.payment_mode);
+      }
+    } else {
+      store.setPendingClarification({
+        prompt_hi: `Customer "${response.customer_name}" khata mein nahi mila. Kripya sahi customer chunein.`,
+        confidence: 0.75,
+        options: customers.map((c) => ({
+          sku_id: `CUSTOMER:${c.customer_id}`,
+          label: c.name,
+          rating: "Khata",
+          mrp_paise: c.balance_paise ?? 0,
+          in_stock: true,
+          customer_id: c.customer_id,
+        })),
+      });
+      store.addToast({
+        type: "info",
+        title: "Customer Clarification Needed",
+        message: `"${response.customer_name}" did not match any existing Khata customer.`,
+      });
+    }
+  } else if (response.payment_mode) {
+    if (response.payment_mode === "udhaar" && !store.selectedCustomerId) {
+      store.setPendingClarification({
+        prompt_hi: "Udhaar ke liye kripya khata customer chunein.",
+        confidence: 0.75,
+        options: customers.map((c) => ({
+          sku_id: `CUSTOMER:${c.customer_id}`,
+          label: c.name,
+          rating: "Khata",
+          mrp_paise: c.balance_paise ?? 0,
+          in_stock: true,
+          customer_id: c.customer_id,
+        })),
+      });
+    } else {
+      store.setPaymentMode(response.payment_mode);
+    }
+  }
+
+  const validDeltas = (response.deltas || []).filter((d) => d.confidence >= 0.85);
+  if (validDeltas.length === 0) {
+    return;
+  }
+
+  let historyPushed = false;
+  const ensureHistorySnapshot = () => {
+    if (!historyPushed) {
+      usePosStore.getState().pushCartHistory(activeMode);
+      historyPushed = true;
+    }
+  };
+
+  for (const delta of validDeltas) {
+    if (delta.action === "undo") {
+      const reverted = usePosStore.getState().undoCartMutation(activeMode);
+      if (!reverted) {
+        usePosStore.getState().addToast({
+          type: "info",
+          title: "Nothing to Undo",
+          message: "No previous cart change to revert.",
+        });
+      }
+      continue;
+    }
+
+    const currentCart = usePosStore.getState().cartsByMode[activeMode] || [];
+
+    // 1. Handle 'remove': delete the line for delta.sku_id, or show a toast if not in cart
+    if (delta.action === "remove") {
+      const exists = delta.sku_id
+        ? currentCart.some((it) => it.sku_id === delta.sku_id)
+        : false;
+      if (!exists) {
+        usePosStore.getState().addToast({
+          type: "info",
+          title: "Item Not in Cart",
+          message: `${delta.sku_name || delta.sku_id || "Item"} is not in the cart.`,
+        });
+        continue;
+      }
+      ensureHistorySnapshot();
+      usePosStore.getState().removeCartItem(delta.sku_id, activeMode);
+      continue;
+    }
+
+    // 2. Explicit delta mode: 'set' vs 'increment'
+    const effectiveMode: "set" | "increment" =
+      delta.mode ?? (delta.action === "update" ? "set" : "increment");
+
+    const existingIdx = currentCart.findIndex(
+      (it) =>
+        it.sku_id === delta.sku_id &&
+        (!delta.batch_no || !it.batch_no || it.batch_no === delta.batch_no)
+    );
+
+    if (effectiveMode === "set" || delta.action === "update") {
+      ensureHistorySnapshot();
+      if (delta.qty_input <= 0) {
+        if (existingIdx >= 0) {
+          usePosStore.getState().removeCartItem(delta.sku_id, activeMode);
+        }
+        continue;
+      }
+      const nextItem = buildCartItemFromDelta(delta, activeMode);
+      if (existingIdx >= 0) {
+        const updated = [...currentCart];
+        updated[existingIdx] = {
+          ...updated[existingIdx],
+          ...nextItem,
+        };
+        usePosStore.getState().setCartForMode(activeMode, updated);
+      } else {
+        usePosStore.getState().setCartForMode(activeMode, [...currentCart, nextItem]);
+      }
+      continue;
+    }
+
+    // effectiveMode === "increment" (action === "add")
+    ensureHistorySnapshot();
+    if (existingIdx >= 0) {
+      const existing = currentCart[existingIdx];
+      const mergedQty = Math.round((existing.qty + delta.qty_input) * 1000) / 1000;
+      const mergedUnit = existing.unit || delta.unit_input;
+
+      let repricedUnitPrice = delta.unit_price_paise;
+      let repricedLineTotal =
+        existing.unit === delta.unit_input
+          ? existing.line_total_paise + delta.line_total_paise
+          : delta.line_total_paise;
+
+      if (!isOffline) {
+        try {
+          const repriceRes = await apiClient.post<VoiceRepriceResponse>(
+            "/api/v1/voice/reprice",
+            {
+              mode: activeMode,
+              sku_id: delta.sku_id,
+              qty: mergedQty,
+              unit: mergedUnit,
+            }
+          );
+          if (repriceRes.data) {
+            repricedUnitPrice = repriceRes.data.unit_price_paise;
+            repricedLineTotal = repriceRes.data.line_total_paise;
+          }
+        } catch {
+          // Offline/network fallback already avoids multiplying stale existing.unit_price_paise
+        }
+      }
+
+      const updated = [...currentCart];
+      updated[existingIdx] = {
+        ...existing,
+        qty: mergedQty,
+        unit: mergedUnit,
+        unit_price_paise: repricedUnitPrice,
+        line_total_paise: repricedLineTotal,
+        confidence: delta.confidence,
+      };
+      usePosStore.getState().setCartForMode(activeMode, updated);
+    } else {
+      const newItem = buildCartItemFromDelta(delta, activeMode);
+      usePosStore.getState().setCartForMode(activeMode, [...currentCart, newItem]);
+    }
+  }
 }
 
 export function CheckoutPosContent({
@@ -126,8 +289,28 @@ export function CheckoutPosContent({
   const storeMode = usePosStore((state) => state.activeMode);
   const activeMode = propMode ?? storeMode;
   const setActiveMode = usePosStore((state) => state.setActiveMode);
+
+  const cartsByMode = usePosStore((state) => state.cartsByMode);
+  const cartItems = cartsByMode[activeMode] || [];
+  const addCartItem = usePosStore((state) => state.addCartItem);
+  const updateCartItemQty = usePosStore((state) => state.updateCartItemQty);
+  const removeCartItem = usePosStore((state) => state.removeCartItem);
+  const clearCart = usePosStore((state) => state.clearCart);
+  const setCartForMode = usePosStore((state) => state.setCartForMode);
+
+  const paymentMode = usePosStore((state) => state.paymentMode);
+  const setPaymentMode = usePosStore((state) => state.setPaymentMode);
+  const selectedCustomerId = usePosStore((state) => state.selectedCustomerId);
+  const setSelectedCustomerId = usePosStore((state) => state.setSelectedCustomerId);
+
+  const pendingClarification = usePosStore((state) => state.pendingClarification) as VoiceClarification | null;
+  const setPendingClarification = usePosStore((state) => state.setPendingClarification);
+  const pendingSubstitute = usePosStore((state) => state.pendingSubstitute) as SaltSubstituteOption | null;
+  const setPendingSubstitute = usePosStore((state) => state.setPendingSubstitute);
+
   const toastCheckout = usePosStore((state) => state.toastCheckout);
   const addToast = usePosStore((state) => state.addToast);
+  const refreshPendingCount = usePosStore((state) => state.refreshPendingCount);
 
   const storeOfflineMode = usePosStore((state) => state.offlineMode);
   const isOffline = propOffline ?? storeOfflineMode;
@@ -135,112 +318,93 @@ export function CheckoutPosContent({
   const shopName = useAuthStore((state) => state.shopName);
   const counterLabel = useAuthStore((state) => state.counterLabel);
   const deviceKey = useAuthStore((state) => state.deviceKey);
+  const storeProfile = useAuthStore((state) => state.storeProfile);
+  const storeId = useAuthStore((state) => state.storeId);
 
-  const [cartItems, setCartItems] = React.useState<CartItem[]>(
-    () => DEFAULT_CARTS[activeMode] || DEFAULT_CARTS.kirana
-  );
-  const [customerName, setCustomerName] = React.useState<string>("Raju Sharma");
-  const [paymentMode, setPaymentMode] = React.useState<"cash" | "upi" | "udhaar">(
-    activeMode === "kirana" ? "udhaar" : "cash"
+  const [track, setTrack] = React.useState<ReceiptTrack>("gst_pakka");
+  const [customers, setCustomers] = React.useState<CustomerOption[]>(() =>
+    isDemoMode()
+      ? [
+          {
+            customer_id: DEMO_CUSTOMER.customer_id,
+            name: DEMO_CUSTOMER.name,
+            phone: DEMO_CUSTOMER.phone,
+            balance_paise: DEMO_CUSTOMER.due_paise,
+          },
+        ]
+      : []
   );
   const [showSetup, setShowSetup] = React.useState<boolean>(false);
+  const [isSubmitting, setIsSubmitting] = React.useState<boolean>(false);
+  const [lastReceipt, setLastReceipt] = React.useState<CheckoutReceiptResponse | null>(null);
 
-  // Active Disambiguations
-  const [clarification, setClarification] = React.useState<VoiceClarification | null>(
-    () => (activeMode === "electrical" ? DEFAULT_CLARIFICATION : null)
-  );
+  const isSubmittingRef = React.useRef<boolean>(false);
+  const clientReceiptIdRef = React.useRef<string | null>(null);
 
-  const [saltSubstitute, setSaltSubstitute] = React.useState<SaltSubstituteOption | null>(
-    () => (activeMode === "medical" ? DEFAULT_SALT_SUBSTITUTE : null)
-  );
-
-  // Update cart and disambiguations when Store Mode changes
+  // Fetch Khata customers for Udhaar selection (Hybrid: cached Dexie first, then online authoritative)
   React.useEffect(() => {
-    setCartItems(DEFAULT_CARTS[activeMode] || DEFAULT_CARTS.kirana);
-    setPaymentMode(activeMode === "kirana" ? "udhaar" : "cash");
+    let mounted = true;
+    async function loadCustomers() {
+      try {
+        const cached = await getCachedCustomers();
+        if (mounted && cached && cached.length > 0) {
+          setCustomers(cached as unknown as CustomerOption[]);
+        }
+      } catch {
+        // Dexie load fallback
+      }
 
-    if (activeMode === "electrical") {
-      setClarification(DEFAULT_CLARIFICATION);
-      setSaltSubstitute(null);
-    } else if (activeMode === "medical") {
-      setSaltSubstitute(DEFAULT_SALT_SUBSTITUTE);
-      setClarification(null);
-    } else {
-      setClarification(null);
-      setSaltSubstitute(null);
+      try {
+        const res = await apiClient.get<{ customers: CustomerOption[] }>("/api/v1/khata/customers");
+        if (mounted && res.data?.customers) {
+          setCustomers(res.data.customers);
+          await cacheCustomers(res.data.customers as any);
+        }
+      } catch {
+        // Keep existing cached list
+      }
     }
-  }, [activeMode]);
+    loadCustomers();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   // Handle Voice Parse Response
   const handleVoiceParsed = React.useCallback(
-    (response: VoiceParseResponse) => {
-      if (response.customer_name) {
-        setCustomerName(response.customer_name);
-      }
-      if (response.payment_mode) {
-        setPaymentMode(response.payment_mode);
-      }
-      if (response.clarification) {
-        setClarification(response.clarification);
-      }
-      if (response.salt_substitute) {
-        setSaltSubstitute(response.salt_substitute);
-      }
+    async (response: VoiceParseResponse) => {
+      await applyVoiceParsedResponse({
+        response,
+        activeMode,
+        customers,
+        isOffline,
+      });
 
-      // Process deltas
-      if (response.deltas && response.deltas.length > 0) {
-        response.deltas.forEach((delta) => {
-          if (delta.action === "undo") {
-            setCartItems((prev) => {
-              if (prev.length === 0) return prev;
-              const next = [...prev];
-              next.pop();
-              return next;
-            });
-          } else if (delta.action === "add" || delta.action === "update") {
-            setCartItems((prev) => {
-              const existingIdx = prev.findIndex((i) => i.sku_id === delta.sku_id);
-              if (existingIdx >= 0) {
-                const next = [...prev];
-                next[existingIdx] = {
-                  ...next[existingIdx],
-                  qty: delta.qty_input,
-                  line_total_paise: delta.line_total_paise,
-                };
-                return next;
-              }
-              const newItem: CartItem = {
-                sku_id: delta.sku_id,
-                sku_name: delta.sku_name,
-                qty: delta.qty_input,
-                unit: delta.unit_input,
-                unit_price_paise: delta.unit_price_paise,
-                line_total_paise: delta.line_total_paise,
-                mode: activeMode,
-                batch_no: delta.batch_no,
-                expiry_date: delta.expiry_date,
-                schedule_class: delta.schedule_class,
-                warranty_months: delta.warranty_months,
-                remaining_base_qty: delta.remaining_base_qty,
-                confidence: delta.confidence,
-              };
-              return [...prev, newItem];
-            });
-          }
+      if (
+        (response.deltas || []).length === 0 &&
+        !response.clarification &&
+        !response.salt_substitute &&
+        response.tts_reply_hi
+      ) {
+        usePosStore.getState().addToast({
+          type: "error",
+          title: "Product Not in Inventory",
+          message: response.tts_reply_hi,
         });
       }
     },
-    [activeMode]
+    [activeMode, customers, isOffline]
   );
 
   const {
     isListening,
     transcript,
     toggleListening,
+    parseTranscript,
     handleChipClick,
-    engineMode,
     isOfflineFallback,
     latencyMs,
+    error: voiceError,
   } = useVoiceOrb({
     mode: activeMode,
     onParsed: handleVoiceParsed,
@@ -248,8 +412,20 @@ export function CheckoutPosContent({
 
   const showOfflineBadge = isOfflineFallback || isOffline;
 
-  // 2PC Clarification Acceptance
   const handleSelectClarification = (option: VoiceClarificationOption) => {
+    if (option.customer_id || option.sku_id.startsWith("CUSTOMER:")) {
+      const custId = option.customer_id || option.sku_id.replace(/^CUSTOMER:/, "");
+      setSelectedCustomerId(custId);
+      setPaymentMode("udhaar");
+      setPendingClarification(null);
+      addToast({
+        type: "info",
+        title: "Customer Selected",
+        message: `Selected ${option.label} for Udhaar.`,
+      });
+      return;
+    }
+
     const newItem: CartItem = {
       sku_id: option.sku_id,
       sku_name: `Havells MCB (${option.label || option.rating})`,
@@ -262,17 +438,17 @@ export function CheckoutPosContent({
       confidence: 0.99,
     };
 
-    setCartItems((prev) => [...prev, newItem]);
-    setClarification(null);
+    usePosStore.getState().pushCartHistory(activeMode);
+    addCartItem(newItem, activeMode);
+    setPendingClarification(null);
 
     addToast({
       type: "info",
       title: "Specification Clarified",
-      message: `Added Havells MCB ${option.rating || "16A"} Single Pole to basket.`,
+      message: `Added ${newItem.sku_name} to basket.`,
     });
   };
 
-  // Dolo 650 -> Calpol 650 Swap Acceptance
   const handleAcceptSubstitute = (sub: SaltSubstituteOption) => {
     const newItem: CartItem = {
       sku_id: sub.substitute_sku_id,
@@ -286,8 +462,8 @@ export function CheckoutPosContent({
       confidence: 1.0,
     };
 
-    setCartItems((prev) => [...prev, newItem]);
-    setSaltSubstitute(null);
+    addCartItem(newItem, activeMode);
+    setPendingSubstitute(null);
 
     addToast({
       type: "info",
@@ -296,58 +472,248 @@ export function CheckoutPosContent({
     });
   };
 
-  // Cart item adjustments
   const handleUpdateQty = (skuId: string, delta: number) => {
-    setCartItems((prev) =>
-      prev.map((item) => {
-        if (item.sku_id !== skuId) return item;
-        const newQty = Math.max(1, item.qty + delta);
-        return {
-          ...item,
-          qty: newQty,
-          line_total_paise: newQty * item.unit_price_paise,
-        };
-      })
-    );
+    updateCartItemQty(skuId, delta, activeMode);
   };
 
   const handleVoidItem = (skuId: string) => {
-    setCartItems((prev) => prev.filter((item) => item.sku_id !== skuId));
+    removeCartItem(skuId, activeMode);
   };
 
   const handleClearCart = () => {
-    setCartItems([]);
+    clearCart(activeMode);
+    clientReceiptIdRef.current = null;
   };
 
-  // Checkout transaction commit (E8)
+  const enqueueOfflineCheckout = async (clientReceiptId: string, payload: CheckoutCommitPayload) => {
+    const selectedCust = customers.find((c) => c.customer_id === selectedCustomerId);
+    const estSubtotal = cartItems.reduce((acc, it) => acc + it.line_total_paise, 0);
+
+    await savePendingReceipt({
+      receipt_id: clientReceiptId,
+      client_receipt_id: clientReceiptId,
+      store_id: storeId || undefined,
+      store_name: shopName || undefined,
+      device_key: deviceKey || undefined,
+      mode: activeMode,
+      track,
+      payment_mode: paymentMode,
+      customer_id: payload.customer_id,
+      customer_name: selectedCust?.name,
+      items: payload.items,
+      subtotal_paise: estSubtotal,
+      gst_paise: 0,
+      total_paise: estSubtotal,
+      prev_due_paise: selectedCust?.balance_paise ?? 0,
+      new_due_paise: (selectedCust?.balance_paise ?? 0) + (paymentMode === "udhaar" ? estSubtotal : 0),
+    });
+
+    await decrementLocalStock(
+      cartItems.map((it) => ({ sku_id: it.sku_id, qty: it.qty }))
+    );
+
+    // Hybrid update: keep local Dexie customer balance in sync during offline checkout
+    if (payload.customer_id && paymentMode === "udhaar") {
+      const nextBal = (selectedCust?.balance_paise ?? 0) + estSubtotal;
+      try {
+        await updateLocalCustomerBalance(
+          payload.customer_id,
+          nextBal,
+          `Udhaar Checkout: ₹${(estSubtotal / 100).toFixed(2)} (offline)`
+        );
+      } catch {
+        // Ignore offline balance update error
+      }
+    }
+
+    await refreshPendingCount();
+    clearCart(activeMode);
+    clientReceiptIdRef.current = null;
+
+    const localReceipt: CheckoutReceiptResponse = {
+      receipt_id: clientReceiptId,
+      store_name: shopName || "VyaparVoice POS",
+      device_key: deviceKey || "EDL-POS-JAIPUR-04",
+      mode: activeMode,
+      track: (track as string) === "kaccha_ledger" ? "estimate" : track,
+      payment_mode: paymentMode,
+      customer_name: selectedCust?.name || (paymentMode === "udhaar" ? "Khata Customer" : null),
+      items: cartItems.map((it) => ({
+        sku_id: it.sku_id,
+        sku_name: it.sku_name,
+        qty: it.qty,
+        unit: it.unit,
+        unit_price_paise: it.unit_price_paise,
+        line_total_paise: it.line_total_paise,
+        batch_no: it.batch_no,
+      })),
+      subtotal_paise: estSubtotal,
+      gst_paise: 0,
+      total_paise: estSubtotal,
+      prev_due_paise: selectedCust?.balance_paise ?? 0,
+      new_due_paise: (selectedCust?.balance_paise ?? 0) + (paymentMode === "udhaar" ? estSubtotal : 0),
+      ledger_seq_id: 0,
+      event_hash: "offline-pending",
+      prev_hash: "offline",
+      created_at: new Date().toISOString(),
+      short_hash: clientReceiptId.slice(-8),
+    };
+
+    setLastReceipt(localReceipt);
+    triggerAutoSync(500);
+
+    addToast({
+      type: "offline",
+      title: "Saved offline, will sync",
+      message: "Saved offline, will sync",
+    });
+  };
+
+  // Checkout transaction commit (E8, Fixes 17 & 18)
   const handleCommitCheckout = async () => {
-    const totalPaise = cartItems.reduce((acc, it) => acc + it.line_total_paise, 0);
+    if (isSubmittingRef.current) return;
+    if (cartItems.length === 0) return;
+    if (paymentMode === "udhaar" && !selectedCustomerId) {
+      addToast({
+        type: "error",
+        title: "Customer Required",
+        message: "Please select a Khata customer for Udhaar checkout.",
+      });
+      return;
+    }
+
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+
+    // Verify cart items exist and are in stock in local synced inventory (when cached)
+    try {
+      const cachedSkus = await dexieDb.skus.toArray();
+      if (cachedSkus && cachedSkus.length > 0) {
+        for (const item of cartItems) {
+          const sku = cachedSkus.find((s) => s.sku_id === item.sku_id);
+          if (!sku || sku.stock_base_qty <= 0) {
+            addToast({
+              type: "error",
+              title: "Product Not in Inventory",
+              message: `${item.sku_name || item.sku_id} is not available in store inventory. Bill cannot be generated.`,
+            });
+            isSubmittingRef.current = false;
+            setIsSubmitting(false);
+            return;
+          }
+        }
+      }
+    } catch {
+      // Dexie unavailable in SSR/tests
+    }
+
+    if (!clientReceiptIdRef.current) {
+      clientReceiptIdRef.current = generateClientReceiptId();
+    }
+    const clientReceiptId = clientReceiptIdRef.current;
+
+    const mappedItems: CheckoutItem[] = cartItems.map((it) => ({
+      sku_id: it.sku_id,
+      qty: it.qty,
+      unit: it.unit,
+      ...(it.batch_no ? { batch_no: it.batch_no } : {}),
+    }));
+
+    const payload: CheckoutCommitPayload = {
+      mode: activeMode,
+      payment_mode: paymentMode,
+      track,
+      client_receipt_id: clientReceiptId,
+      ...(paymentMode === "udhaar" && selectedCustomerId
+        ? { customer_id: selectedCustomerId }
+        : {}),
+      items: mappedItems,
+    };
 
     try {
-      await apiClient.post("/api/v1/checkout/commit", {
-        mode: activeMode,
-        payment_mode: paymentMode,
-        track: "gst_pakka",
-        customer_name: customerName,
-        items: cartItems,
-      });
+      if (isOffline) {
+        await enqueueOfflineCheckout(clientReceiptId, payload);
+        return;
+      }
+
+      const response = await apiClient.post<CheckoutReceiptResponse>(
+        "/api/v1/checkout/commit",
+        payload
+      );
+      const receipt = response.data;
 
       toastCheckout({
-        customerName: paymentMode === "udhaar" ? customerName : undefined,
-        totalPaise,
-        paymentMode: paymentMode.toUpperCase(),
+        customerName: receipt.customer_name ?? undefined,
+        totalPaise: receipt.total_paise,
+        paymentMode: `${receipt.payment_mode.toUpperCase()}${receipt.short_hash ? ` • #${receipt.short_hash}` : ""}`,
       });
 
-      setCartItems([]);
-    } catch {
-      // Offline fallback checkout commit
-      toastCheckout({
-        customerName: paymentMode === "udhaar" ? customerName : undefined,
-        totalPaise,
-        paymentMode: `${paymentMode.toUpperCase()} (Offline Edge)`,
-      });
+      setLastReceipt(receipt);
+      clearCart(activeMode);
+      clientReceiptIdRef.current = null;
 
-      setCartItems([]);
+      // Hybrid model: asynchronously update local Dexie stock & customer balance to match server
+      void (async () => {
+        try {
+          await decrementLocalStock(
+            mappedItems.map((it) => ({ sku_id: it.sku_id, qty: it.qty }))
+          );
+          if (payload.customer_id && typeof receipt.new_due_paise === "number") {
+            await updateLocalCustomerBalance(
+              payload.customer_id,
+              receipt.new_due_paise,
+              `Bill #${receipt.short_hash || receipt.receipt_id}`,
+              receipt.created_at
+            );
+          }
+        } catch {
+          // Dexie caching non-blocking
+        }
+      })();
+    } catch (err) {
+      const isAuthError = err instanceof ApiError && err.status === 401;
+      const isNetworkFailure =
+        isAuthError ||
+        (err instanceof ApiError && err.isNetworkError) ||
+        err instanceof TypeError ||
+        (err instanceof Error && /network|fetch|offline/i.test(err.message));
+
+      if (isAuthError) {
+        if (typeof window !== "undefined" && window.localStorage) {
+          localStorage.removeItem("vyaparvoice_token");
+        }
+      }
+
+      if (isNetworkFailure) {
+        try {
+          await enqueueOfflineCheckout(clientReceiptId, payload);
+          if (isAuthError) {
+            addToast({
+              type: "info",
+              title: "Session Reset (Offline Fallback)",
+              message: "Session token was stale. Bill saved locally to Dexie and will sync automatically.",
+            });
+          }
+        } catch (queueErr) {
+          addToast({
+            type: "error",
+            title: "Offline Save Failed",
+            message: queueErr instanceof Error ? queueErr.message : "Could not queue receipt locally.",
+          });
+        }
+      } else {
+        // 4xx / application error: preserve cart & client_receipt_id, show server error
+        const message =
+          err instanceof Error ? err.message : "Checkout failed. Please review your cart.";
+        addToast({
+          type: "error",
+          title: "Checkout Error",
+          message,
+        });
+      }
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
@@ -358,13 +724,13 @@ export function CheckoutPosContent({
 
       {/* Global Top Status Bar */}
       <TopStatusBar
-        shopName={shopName}
-        counterLabel={counterLabel}
-        deviceKey={deviceKey}
+        shopName={shopName || undefined}
+        counterLabel={counterLabel || undefined}
+        deviceKey={deviceKey || undefined}
         onOpenSettings={() => setShowSetup(true)}
       />
 
-      {/* Main Single-Column Mobile-First Frame (390x844 responsive) */}
+      {/* Main Single-Column Mobile-First Frame */}
       <main className="w-full max-w-md mx-auto px-3 sm:px-4 flex flex-col gap-3 pt-3 flex-1">
         {/* Live Speech Parser Status & Offline Badge Strip */}
         <section
@@ -393,13 +759,12 @@ export function CheckoutPosContent({
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap">
-              {/* Visibly show offline badge when engine_mode === "offline_fallback" (Requirement 2) */}
               {showOfflineBadge && (
                 <span
                   data-testid="offline-badge"
                   className="px-2 py-0.5 rounded-full bg-error/15 text-error font-mono text-[10px] font-bold border border-error/30"
                 >
-                  Offline Fallback (SQLite Edge)
+                  Offline Fallback (Local Queue)
                 </span>
               )}
 
@@ -430,47 +795,44 @@ export function CheckoutPosContent({
             <p className="font-base text-sm text-text leading-snug truncate">
               {transcript ? (
                 <span>{`"${transcript}"`}</span>
-              ) : activeMode === "kirana" ? (
-                <span className="text-text/60 italic">
-                  "20 wala nariyal tel, paav chini, Raju ke khate mein"
-                </span>
-              ) : activeMode === "medical" ? (
-                <span className="text-text/60 italic">
-                  "Augmentin 4 goli do aur Dolo 650 ek strip"
-                </span>
               ) : (
                 <span className="text-text/60 italic">
-                  "Finolex pandrah meter do aur Havells MCB"
+                  Tap the mic orb or speak to add items...
                 </span>
               )}
             </p>
           </div>
         </section>
 
-        {/* 2PC Clarification Card (Havells MCB 16A vs 32A) */}
-        {clarification && (
+        {/* 2PC Clarification Card */}
+        {pendingClarification && (
           <ClarificationCard
-            clarification={clarification}
+            clarification={pendingClarification}
             onSelectOption={handleSelectClarification}
-            onDismiss={() => setClarification(null)}
+            onDismiss={() => setPendingClarification(null)}
           />
         )}
 
-        {/* Salt Substitute Card (Dolo 650 OTC OOS -> Calpol 650) */}
-        {saltSubstitute && (
+        {/* Salt Substitute Card */}
+        {pendingSubstitute && (
           <SaltSubstituteCard
-            saltSubstitute={saltSubstitute}
+            saltSubstitute={pendingSubstitute}
             onAccept={handleAcceptSubstitute}
-            onSkip={() => setSaltSubstitute(null)}
+            onSkip={() => setPendingSubstitute(null)}
           />
         )}
 
-        {/* Checkout Cart (with pb-44 clearance, mode-specific badges, Raju Sharma Udhaar) */}
+        {/* Checkout Cart */}
         <CheckoutCart
           items={cartItems}
           mode={activeMode}
-          customerName={customerName}
+          customers={customers}
+          selectedCustomerId={selectedCustomerId}
+          onSelectCustomerId={setSelectedCustomerId}
           paymentMode={paymentMode}
+          track={track}
+          onSelectTrack={setTrack}
+          isSubmitting={isSubmitting}
           onUpdateQty={handleUpdateQty}
           onVoidItem={handleVoidItem}
           onClearCart={handleClearCart}
@@ -479,30 +841,72 @@ export function CheckoutPosContent({
         />
       </main>
 
-      {/* Voice Orb Dock (Fixed bottom-16 above bottom-0 nav) */}
+      {/* Voice Orb Dock */}
       <VoiceOrbDock
         isListening={isListening}
         transcript={transcript}
         mode={activeMode}
+        error={voiceError}
         onChipClick={(chip) => handleChipClick(chip, cartItems)}
+        onSubmitTranscript={(text) => parseTranscript(text, cartItems)}
         onToggleListening={toggleListening}
       />
 
-      {/* Bottom Tab Navigation (Fixed bottom-0 h-16) */}
+      {/* Bottom Tab Navigation */}
       <BottomTabNav activeTab="pos" />
 
-      {/* Store Setup Modal (SETTINGS_PROFILE companion wired to E3/E4) */}
+      {/* Store Setup Modal */}
       <StoreSetupModal
         open={showSetup}
         onClose={() => setShowSetup(false)}
         onSaved={() => {
-          // Sync activeMode with updated profile
           const updatedProfile = useAuthStore.getState().storeProfile;
           if (updatedProfile) {
             setActiveMode(updatedProfile.primary_mode);
           }
         }}
       />
+
+      {/* Server Receipt Modal (Fix 17: uses authoritative server receipt) */}
+      <Modal
+        open={!!lastReceipt}
+        onClose={() => setLastReceipt(null)}
+        title="Receipt Confirmed"
+        description={
+          lastReceipt?.short_hash
+            ? `Ledger Hash #${lastReceipt.short_hash}`
+            : undefined
+        }
+      >
+        {lastReceipt && (
+          <ThermalReceiptCard
+            autoPrint={true}
+            receiptId={lastReceipt.receipt_id}
+            storeName={lastReceipt.store_name}
+            deviceKey={lastReceipt.device_key}
+            gstin={storeProfile?.gstin}
+            fssaiNo={storeProfile?.fssai_no}
+            drugLicenseNo={storeProfile?.drug_license_no}
+            bisId={storeProfile?.bis_id}
+            customerName={lastReceipt.customer_name || "Walk-in Customer"}
+            items={(lastReceipt.items || []).map((it: any) => ({
+              name: it.sku_name || it.name || it.sku_id,
+              hsn: it.hsn,
+              batch: it.batch_no || it.batch,
+              qty_display: it.qty_display || `${it.qty} ${it.unit || ""}`.trim(),
+              amount_paise: it.line_total_paise ?? it.amount_paise ?? 0,
+            }))}
+            subtotalPaise={lastReceipt.subtotal_paise}
+            prevDuePaise={lastReceipt.prev_due_paise}
+            todayBillPaise={lastReceipt.total_paise}
+            totalDuePaise={lastReceipt.new_due_paise}
+            ledgerSeqId={lastReceipt.ledger_seq_id}
+            eventHash={lastReceipt.event_hash}
+            createdAt={lastReceipt.created_at}
+            initialTrack={lastReceipt.track === "estimate" ? "estimate" : "gst_pakka"}
+          />
+        )}
+      </Modal>
     </div>
   );
 }

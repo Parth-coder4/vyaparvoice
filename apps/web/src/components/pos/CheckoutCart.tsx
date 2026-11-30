@@ -6,36 +6,35 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { usePosStore, type StoreMode } from "@/store/posStore";
+import type { CartItem } from "@/lib/demoFixtures";
+import type { PaymentMode, ReceiptTrack } from "@/lib/dexieDb";
 import { cn } from "@/lib/utils";
 
-export interface CartItem {
-  sku_id: string;
-  sku_name: string;
-  qty: number;
-  unit: string;
-  unit_price_paise: number;
-  line_total_paise: number;
-  mode?: StoreMode;
-  batch_no?: string;
-  expiry_date?: string;
-  schedule_class?: "NONE" | "OTC" | "H" | "H1";
-  warranty_months?: number;
-  remaining_base_qty?: number;
-  confidence?: number;
-  loose_breakdown?: string;
-  reel_total_m?: number;
+export type { CartItem };
+
+export interface CustomerOption {
+  customer_id: string;
+  name: string;
+  phone?: string;
+  balance_paise: number;
 }
 
 export interface CheckoutCartProps {
   items: CartItem[];
   mode: StoreMode;
+  customers?: CustomerOption[];
+  selectedCustomerId?: string;
+  onSelectCustomerId?: (customerId: string | undefined) => void;
   customerName?: string;
   previousDuePaise?: number;
-  paymentMode?: "cash" | "upi" | "udhaar";
+  paymentMode?: PaymentMode;
+  track?: ReceiptTrack;
+  onSelectTrack?: (track: ReceiptTrack) => void;
+  isSubmitting?: boolean;
   onUpdateQty?: (skuId: string, delta: number) => void;
   onVoidItem?: (skuId: string) => void;
   onClearCart?: () => void;
-  onSelectPaymentMode?: (mode: "cash" | "upi" | "udhaar") => void;
+  onSelectPaymentMode?: (mode: PaymentMode) => void;
   onCheckout?: () => void;
   className?: string;
 }
@@ -43,9 +42,15 @@ export interface CheckoutCartProps {
 export function CheckoutCart({
   items,
   mode,
-  customerName = "Raju Sharma",
-  previousDuePaise = 24600, // ₹246.00
-  paymentMode = "udhaar",
+  customers = [],
+  selectedCustomerId,
+  onSelectCustomerId,
+  customerName,
+  previousDuePaise = 0,
+  paymentMode = "cash",
+  track = "gst_pakka",
+  onSelectTrack,
+  isSubmitting = false,
   onUpdateQty,
   onVoidItem,
   onClearCart,
@@ -59,10 +64,18 @@ export function CheckoutCart({
   const [itemToUndo, setItemToUndo] = React.useState<CartItem | null>(null);
   const [showClearConfirm, setShowClearConfirm] = React.useState<boolean>(false);
 
-  // Totals calculations
+  const selectedCustomer = customers.find((c) => c.customer_id === selectedCustomerId);
+  const displayCustomerName = selectedCustomer?.name ?? customerName ?? "";
+  const effectivePrevDue = selectedCustomer?.balance_paise ?? previousDuePaise;
+
+  // Estimate totals for display before server commit (server returns authoritative totals)
   const totalPaise = items.reduce((acc, it) => acc + it.line_total_paise, 0);
-  const gstPaise = Math.round(totalPaise * 0.05); // Standard estimate
-  const netDuePaise = previousDuePaise + totalPaise;
+  const netDuePaise = effectivePrevDue + totalPaise;
+
+  const isCommitDisabled =
+    isSubmitting ||
+    items.length === 0 ||
+    (paymentMode === "udhaar" && !selectedCustomerId);
 
   const handleConfirmVoid = () => {
     if (!itemToUndo) return;
@@ -91,105 +104,142 @@ export function CheckoutCart({
       aria-label="Checkout Cart & Summary"
       className={cn("w-full flex flex-col gap-3 pb-44", className)}
     >
-      {/* 1. Customer Ledger / Udhaar Strip (Kirana & Udhaar Khata) */}
-      {mode === "kirana" && (
-        <Card
-          mode="kirana"
-          aria-label="Customer Udhaar Ledger Strip"
-          className="bg-surface text-text rounded-md shadow-sm border border-text/10 p-3 sm:p-4"
-        >
-          <div className="flex items-start justify-between mb-2.5">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-full bg-primary/10 text-primary font-base font-bold flex items-center justify-center shrink-0 text-sm">
-                RS
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-base font-bold text-sm sm:text-base text-text">
-                    {customerName}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded-full bg-error/15 text-error font-mono text-[9px] font-bold uppercase tracking-wider">
-                    UDHAAR KHATA
-                  </span>
+      {/* 1. Payment Mode, Track Toggle & Udhaar Customer Picker */}
+      <Card
+        mode={mode}
+        aria-label="Payment Mode and Receipt Track"
+        className="bg-surface text-text rounded-md shadow-sm border border-text/10 p-3 sm:p-4 flex flex-col gap-3"
+      >
+        {/* Payment Mode Selector Buttons */}
+        <div className="grid grid-cols-3 gap-2">
+          {(["cash", "upi", "udhaar"] as const).map((pmode) => {
+            const isSelected = paymentMode === pmode;
+            const labels = {
+              cash: "Cash",
+              upi: "UPI",
+              udhaar: "Udhaar",
+            };
+
+            return (
+              <button
+                key={pmode}
+                type="button"
+                onClick={() => onSelectPaymentMode?.(pmode)}
+                aria-pressed={isSelected}
+                data-testid={`btn-payment-${pmode}`}
+                className={cn(
+                  "min-h-[44px] py-2 px-1 rounded-md font-mono text-xs font-bold uppercase",
+                  "flex items-center justify-center gap-1.5 transition-all duration-base cursor-pointer",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                  isSelected
+                    ? pmode === "udhaar"
+                      ? "bg-primary text-surface shadow-sm"
+                      : "bg-secondary text-surface shadow-sm"
+                    : "bg-background text-text/70 border border-text/10 hover:text-text hover:bg-text/5"
+                )}
+              >
+                {labels[pmode]}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Receipt Track Toggle (Pakka GST vs Kaccha Ledger) */}
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-text/10">
+          <span className="font-mono text-xs font-semibold text-text/70 uppercase">
+            Bill Track
+          </span>
+          <div className="inline-flex rounded-md bg-background p-0.5 border border-text/10">
+            <button
+              type="button"
+              onClick={() => onSelectTrack?.("gst_pakka")}
+              aria-pressed={track === "gst_pakka"}
+              data-testid="btn-track-pakka"
+              className={cn(
+                "px-2.5 py-1 rounded text-xs font-mono font-bold transition-colors cursor-pointer",
+                track === "gst_pakka"
+                  ? "bg-primary text-surface"
+                  : "text-text/70 hover:text-text"
+              )}
+            >
+              Pakka GST
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectTrack?.("estimate")}
+              aria-pressed={track === "estimate"}
+              data-testid="btn-track-kaccha"
+              className={cn(
+                "px-2.5 py-1 rounded text-xs font-mono font-bold transition-colors cursor-pointer",
+                track === "estimate"
+                  ? "bg-secondary text-surface"
+                  : "text-text/70 hover:text-text"
+              )}
+            >
+              Kaccha Ledger
+            </button>
+          </div>
+        </div>
+
+        {/* Udhaar Customer Picker (Only shown when udhaar is selected) */}
+        {paymentMode === "udhaar" && (
+          <div className="flex flex-col gap-2 pt-2 border-t border-text/10">
+            <label
+              htmlFor="udhaar-customer-select"
+              className="font-mono text-xs font-bold uppercase text-text/80"
+            >
+              Select Khata Customer (Required for Udhaar)
+            </label>
+            <select
+              id="udhaar-customer-select"
+              data-testid="select-udhaar-customer"
+              value={selectedCustomerId || ""}
+              onChange={(e) => onSelectCustomerId?.(e.target.value || undefined)}
+              className="w-full min-h-[44px] px-3 py-2 rounded-md bg-background border border-text/20 font-mono text-xs sm:text-sm text-text focus:outline-none focus:ring-2 focus:ring-primary"
+            >
+              <option value="">-- Choose Khata Customer --</option>
+              {customers.map((c) => (
+                <option key={c.customer_id} value={c.customer_id}>
+                  {`${c.name}${c.phone ? ` (${c.phone})` : ""} — Due ₹${(c.balance_paise / 100).toFixed(2)}`}
+                </option>
+              ))}
+            </select>
+
+            {selectedCustomerId && displayCustomerName && (
+              <div className="bg-background rounded-md p-2.5 border border-text/10 font-mono text-xs sm:text-sm">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="text-[11px] text-text/60 block uppercase">
+                      Previous Udhaar
+                    </span>
+                    <span className="font-bold text-error">
+                      {`₹${(effectivePrevDue / 100).toFixed(2)}`}
+                    </span>
+                  </div>
+                  <span className="text-text/40 font-bold">+</span>
+                  <div>
+                    <span className="text-[11px] text-text/60 block uppercase">
+                      Today&apos;s Bill
+                    </span>
+                    <span className="font-bold text-primary">
+                      {`₹${(totalPaise / 100).toFixed(2)}`}
+                    </span>
+                  </div>
+                  <span className="text-text/40 font-bold">=</span>
+                  <div className="text-right">
+                    <span className="text-[11px] text-text/60 block uppercase font-bold">
+                      Total Due
+                    </span>
+                    <span className="text-base font-bold text-error">
+                      {`₹${(netDuePaise / 100).toFixed(2)}`}
+                    </span>
+                  </div>
                 </div>
-                <span className="font-mono text-xs text-text/60 block mt-0.5">
-                  Ph: +91 98290-XXXXX • Daily Regular
-                </span>
               </div>
-            </div>
-
-            <span className="text-xs font-mono font-semibold text-primary uppercase">
-              Khata Synced
-            </span>
+            )}
           </div>
-
-          {/* Previous Udhaar + Today's Bill = Total Due Math Strip */}
-          <div className="bg-background rounded-md p-2.5 mb-3 border border-text/10 font-mono text-xs sm:text-sm">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-[11px] text-text/60 block uppercase">
-                  Previous Udhaar
-                </span>
-                <span className="font-bold text-error">
-                  {`₹${(previousDuePaise / 100).toFixed(2)}`}
-                </span>
-              </div>
-              <span className="text-text/40 font-bold">+</span>
-              <div>
-                <span className="text-[11px] text-text/60 block uppercase">
-                  Today's Bill
-                </span>
-                <span className="font-bold text-primary">
-                  {`₹${(totalPaise / 100).toFixed(2)}`}
-                </span>
-              </div>
-              <span className="text-text/40 font-bold">=</span>
-              <div className="text-right">
-                <span className="text-[11px] text-text/60 block uppercase font-bold">
-                  Total Due
-                </span>
-                <span className="text-base font-bold text-error">
-                  {`₹${(netDuePaise / 100).toFixed(2)}`}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Payment Mode Selector Buttons */}
-          <div className="grid grid-cols-3 gap-2">
-            {(["cash", "upi", "udhaar"] as const).map((pmode) => {
-              const isSelected = paymentMode === pmode;
-              const labels = {
-                cash: "Cash",
-                upi: "UPI",
-                udhaar: "Udhaar",
-              };
-
-              return (
-                <button
-                  key={pmode}
-                  type="button"
-                  onClick={() => onSelectPaymentMode?.(pmode)}
-                  aria-pressed={isSelected}
-                  // Minimum 44x44px touch target (NFR3)
-                  className={cn(
-                    "min-h-[44px] py-2 px-1 rounded-md font-mono text-xs font-bold uppercase",
-                    "flex items-center justify-center gap-1.5 transition-all duration-base cursor-pointer",
-                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
-                    isSelected
-                      ? pmode === "udhaar"
-                        ? "bg-primary text-surface shadow-sm"
-                        : "bg-secondary text-surface shadow-sm"
-                      : "bg-background text-text/70 border border-text/10 hover:text-text hover:bg-text/5"
-                  )}
-                >
-                  {labels[pmode]}
-                </button>
-              );
-            })}
-          </div>
-        </Card>
-      )}
+        )}
+      </Card>
 
       {/* 2. Basket Header & Clear Action */}
       <div className="flex items-center justify-between px-1">
@@ -207,7 +257,6 @@ export function CheckoutCart({
             type="button"
             onClick={() => setShowClearConfirm(true)}
             aria-label="Clear all items from basket"
-            // Minimum 44x44px hit target
             className="min-h-[44px] px-2 text-error text-xs font-mono font-bold uppercase flex items-center gap-1 hover:underline cursor-pointer"
           >
             <svg
@@ -233,7 +282,7 @@ export function CheckoutCart({
       {items.length === 0 && (
         <EmptyState
           title="Voice Basket is Empty"
-          description='Boliye: "20 wala nariyal tel, paav chini, Raju ke khate mein" ya demo chip tap karein.'
+          description='Boliye: "20 wala nariyal tel, paav chini" ya voice orb tap karein.'
           icon={
             <svg
               className="w-8 h-8 text-text/40"
@@ -261,7 +310,7 @@ export function CheckoutCart({
 
           return (
             <Card
-              key={item.sku_id}
+              key={`${item.sku_id}-${item.batch_no || ""}`}
               mode={mode}
               className="bg-surface text-text rounded-md shadow-sm border border-text/10 p-3 sm:p-4 flex flex-col gap-2 relative"
             >
@@ -276,22 +325,18 @@ export function CheckoutCart({
                       {item.sku_name}
                     </h3>
 
-                    {/* Mode Specific Badges */}
-                    {/* Kirana loose units badge */}
                     {mode === "kirana" && item.loose_breakdown && (
                       <span className="px-1.5 py-0.5 rounded bg-secondary/15 text-secondary font-mono text-[10px] font-bold">
                         {item.loose_breakdown}
                       </span>
                     )}
 
-                    {/* Medical Schedule H badge */}
                     {mode === "medical" && item.schedule_class === "H" && (
                       <span className="px-1.5 py-0.5 rounded bg-error/15 text-error font-mono text-[10px] font-bold border border-error/30">
                         Schedule H Rx
                       </span>
                     )}
 
-                    {/* Electrical Wire / Cable Tag */}
                     {mode === "electrical" && (
                       <span className="px-1.5 py-0.5 rounded bg-electrical/15 text-electrical font-mono text-[10px] font-bold">
                         Wire / Cable
@@ -299,7 +344,6 @@ export function CheckoutCart({
                     )}
                   </div>
 
-                  {/* Subtitle / Unit rate */}
                   <p className="text-xs text-text/70 mt-0.5 font-mono">
                     {`Rate: ₹${formattedUnitPrice}/${item.unit}`}
                   </p>
@@ -315,89 +359,39 @@ export function CheckoutCart({
                 </div>
               </div>
 
-              {/* Mode-Specific Information Strips */}
-
-              {/* Kirana: Loose unit breakdown */}
               {mode === "kirana" && item.loose_breakdown && (
                 <div className="p-2 rounded bg-background border border-text/10 flex items-center justify-between text-xs font-mono">
                   <span className="text-secondary font-semibold">
                     {`Loose scale: ${item.loose_breakdown}`}
                   </span>
-                  <span className="text-text/70">
-                    Loose: ₹48/kg base
+                </div>
+              )}
+
+              {mode === "medical" && (item.batch_no || item.expiry_date) && (
+                <div className="flex items-center gap-2 text-xs font-mono flex-wrap">
+                  {item.batch_no && (
+                    <span className="px-2 py-0.5 rounded bg-medical/15 text-medical font-bold border border-medical/30">
+                      {`Batch: ${item.batch_no}`}
+                    </span>
+                  )}
+                  {item.expiry_date && (
+                    <span className="px-2 py-0.5 rounded bg-medical/15 text-medical font-bold border border-medical/30">
+                      {`Exp: ${item.expiry_date}`}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {mode === "electrical" && item.warranty_months && (
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary font-mono text-xs font-bold">
+                    {`${item.warranty_months}M Warranty`}
                   </span>
-                </div>
-              )}
-
-              {/* Medical: Batch AUG-2409, Exp 08/27, loose tabs cut (4 of 10 tabs) */}
-              {mode === "medical" && (
-                <div className="flex flex-col gap-1.5 pt-1">
-                  {/* Loose Strip Fractional Math Breakdown */}
-                  <div className="p-2 rounded bg-background border border-text/10 flex items-center justify-between text-xs font-mono">
-                    <span className="text-medical font-medium">
-                      4 loose tabs cut (10 tab strip)
-                    </span>
-                    <span className="text-text/70">
-                      {`₹204/strip → ₹20.40 × 4 = `}
-                      <span className="text-secondary font-bold">₹81.60</span>
-                    </span>
-                  </div>
-
-                  {/* Batch & Expiry Tag */}
-                  <div className="flex items-center gap-2 text-xs font-mono flex-wrap">
-                    <span className="px-2 py-0.5 rounded bg-medical/15 text-medical font-bold border border-medical/30">
-                      {`Batch: ${item.batch_no || "AUG-2409"}`}
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-medical/15 text-medical font-bold border border-medical/30">
-                      {`Exp: ${item.expiry_date || "08/27"}`}
-                    </span>
-                    <span className="text-text/60 font-medium">
-                      (4 of 10 tabs)
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Electrical: Finolex 15m cut / 75m left / 24M warranty */}
-              {mode === "electrical" && (
-                <div className="flex flex-col gap-1.5 pt-1">
-                  <div className="p-2 rounded bg-background border border-text/10 flex flex-col gap-1.5">
-                    <div className="flex items-center justify-between text-xs font-mono">
-                      <span className="text-primary font-bold">
-                        15m Cut from 90m Reel
-                      </span>
-                      <span className="text-secondary font-bold">
-                        75m remaining on reel
-                      </span>
-                    </div>
-
-                    {/* Progress Bar (15m cut out of 90m coil) */}
-                    <div className="w-full bg-text/10 h-2 rounded-full overflow-hidden flex">
-                      <div className="bg-electrical h-full w-[16.6%]" />
-                      <div className="bg-secondary h-full w-[83.4%]" />
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] font-mono text-text/70">
-                      <span>15m Billed Cut</span>
-                      <span className="text-secondary font-bold">75m left</span>
-                    </div>
-                  </div>
-
-                  {/* Warranty Tag */}
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary font-mono text-xs font-bold">
-                      {`${item.warranty_months || 24}M Warranty`}
-                    </span>
-                    <span className="text-xs text-text/60 font-mono">
-                      ISI Marked 694 • Flame Retardant
-                    </span>
-                  </div>
                 </div>
               )}
 
               {/* Item Actions & Stepper */}
               <div className="flex items-center justify-between pt-1 border-t border-text/10 mt-1">
-                {/* Quantity Stepper (min 44x44px targets) */}
                 <div className="inline-flex items-center bg-background rounded-md p-0.5 border border-text/15">
                   <button
                     type="button"
@@ -426,27 +420,12 @@ export function CheckoutCart({
                   </button>
                 </div>
 
-                {/* Touch/Voice UNDO Guardrail Trigger (CONFIRM_UNDO) */}
                 <button
                   type="button"
                   onClick={() => setItemToUndo(item)}
                   aria-label={`Undo or void ${item.sku_name}`}
                   className="min-h-[44px] px-3 rounded-full bg-background hover:bg-text/5 text-text/70 hover:text-error font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer border border-text/10"
                 >
-                  <svg
-                    className="w-3.5 h-3.5"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"
-                    />
-                  </svg>
                   <span>UNDO / VOID</span>
                 </button>
               </div>
@@ -456,55 +435,60 @@ export function CheckoutCart({
       </div>
 
       {/* 5. Cart Summary & Checkout Action */}
-      {items.length > 0 && (
-        <Card className="bg-surface text-text rounded-md shadow-md border border-text/10 p-4 mt-2">
-          <div className="flex flex-col gap-2 font-mono text-sm">
-            <div className="flex items-center justify-between text-text/70">
-              <span>{`Subtotal (${items.length} items)`}</span>
-              <span>{`₹${(totalPaise / 100).toFixed(2)}`}</span>
-            </div>
-            <div className="flex items-center justify-between text-text/70">
-              <span>GST Split (Est. 5%)</span>
-              <span>{`₹${(gstPaise / 100).toFixed(2)}`}</span>
-            </div>
-            <div className="border-t border-text/10 pt-2 flex items-center justify-between text-base font-bold text-text">
-              <span>Net Payable</span>
-              <span className="text-xl text-primary">
-                {`₹${(totalPaise / 100).toFixed(2)}`}
-              </span>
-            </div>
+      <Card className="bg-surface text-text rounded-md shadow-md border border-text/10 p-4 mt-2">
+        <div className="flex flex-col gap-2 font-mono text-sm">
+          <div className="flex items-center justify-between text-text/70">
+            <span>{`Estimated Subtotal (${items.length} items)`}</span>
+            <span>{`₹${(totalPaise / 100).toFixed(2)}`}</span>
           </div>
-
-          <div className="pt-4">
-            <Button
-              type="button"
-              variant={mode === "medical" ? "medical" : mode === "electrical" ? "electrical" : "secondary"}
-              size="lg"
-              onClick={onCheckout}
-              aria-label={`Confirm Bill for ₹${(totalPaise / 100).toFixed(2)}`}
-              className="w-full font-bold shadow-md"
-            >
-              <span>{`Confirm Bill (₹${(totalPaise / 100).toFixed(2)})`}</span>
-              <svg
-                className="w-5 h-5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M14 5l7 7m0 0l-7 7m7-7H3"
-                />
-              </svg>
-            </Button>
+          <div className="flex items-center justify-between text-xs text-text/60">
+            <span>Final GST &amp; Total</span>
+            <span>Calculated by server on commit</span>
           </div>
-        </Card>
-      )}
+        </div>
 
-      {/* COMPANION CONFIRM_UNDO: Void Single Item Confirmation Guardrail */}
+        <div className="pt-4">
+          <Button
+            type="button"
+            variant={mode === "medical" ? "medical" : mode === "electrical" ? "electrical" : "secondary"}
+            size="lg"
+            disabled={isCommitDisabled}
+            onClick={onCheckout}
+            data-testid="btn-commit-checkout"
+            aria-label={`Confirm Bill for ₹${(totalPaise / 100).toFixed(2)}`}
+            className="w-full font-bold shadow-md disabled:opacity-50"
+          >
+            {isSubmitting ? (
+              <span>Committing Bill...</span>
+            ) : (
+              <>
+                <span>{`Confirm Bill (₹${(totalPaise / 100).toFixed(2)})`}</span>
+                <svg
+                  className="w-5 h-5"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M14 5l7 7m0 0l-7 7m7-7H3"
+                  />
+                </svg>
+              </>
+            )}
+          </Button>
+          {paymentMode === "udhaar" && !selectedCustomerId && items.length > 0 && (
+            <p className="text-xs text-error font-mono mt-2 text-center">
+              Select a Khata customer above to commit an Udhaar bill.
+            </p>
+          )}
+        </div>
+      </Card>
+
+      {/* Void Single Item Confirmation Guardrail */}
       <Modal
         open={!!itemToUndo}
         onClose={() => setItemToUndo(null)}
@@ -514,9 +498,7 @@ export function CheckoutCart({
         <div className="flex flex-col gap-4 text-left">
           {itemToUndo && (
             <div className="p-3 bg-background rounded-md border border-text/10 font-mono text-sm">
-              <span className="font-bold text-text block">
-                {itemToUndo.sku_name}
-              </span>
+              <span className="font-bold text-text block">{itemToUndo.sku_name}</span>
               <span className="text-text/70 text-xs">
                 {`${itemToUndo.qty} ${itemToUndo.unit} • ₹${(itemToUndo.line_total_paise / 100).toFixed(2)}`}
               </span>
@@ -524,11 +506,7 @@ export function CheckoutCart({
           )}
 
           <div className="flex items-center justify-end gap-3 pt-2">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setItemToUndo(null)}
-            >
+            <Button type="button" variant="ghost" onClick={() => setItemToUndo(null)}>
               Cancel
             </Button>
             <Button
@@ -543,7 +521,7 @@ export function CheckoutCart({
         </div>
       </Modal>
 
-      {/* COMPANION CONFIRM_UNDO: Clear All Items Confirmation Guardrail */}
+      {/* Clear All Items Confirmation Guardrail */}
       <Modal
         open={showClearConfirm}
         onClose={() => setShowClearConfirm(false)}
@@ -556,11 +534,7 @@ export function CheckoutCart({
           </p>
 
           <div className="flex items-center justify-end gap-3 pt-2">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setShowClearConfirm(false)}
-            >
+            <Button type="button" variant="ghost" onClick={() => setShowClearConfirm(false)}>
               Keep Items
             </Button>
             <Button

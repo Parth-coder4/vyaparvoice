@@ -6,10 +6,9 @@ Contract Version: v1.0 (Endpoints E9, E10).
 from typing import Optional
 import aiosqlite
 from fastapi import APIRouter, Depends
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from apps.api.app.core.database import get_db
-from apps.api.app.services.auth_service import verify_session_token, DEFAULT_STORE_ID
+from apps.api.app.core.security import get_current_store_id
 from apps.api.app.mocks.voice_ocr_stubs import OcrParseRequest, OcrBillDraft
 from apps.api.app.services.ocr_service import ocr_service
 from apps.api.app.services.ledger_service import (
@@ -19,20 +18,6 @@ from apps.api.app.services.ledger_service import (
 )
 
 router = APIRouter(prefix="/api/v1/stock", tags=["stock"])
-security = HTTPBearer(auto_error=False)
-
-
-async def get_stock_store_id(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-) -> str:
-    """Extracts store_id from bearer token; defaults to STORE-001."""
-    if credentials and credentials.credentials:
-        try:
-            payload = verify_session_token(credentials.credentials)
-            return payload.get("store_id") or payload.get("sub") or DEFAULT_STORE_ID
-        except Exception:
-            pass
-    return DEFAULT_STORE_ID
 
 
 @router.post(
@@ -40,7 +25,10 @@ async def get_stock_store_id(
     response_model=OcrBillDraft,
     summary="E9: Parse distributor bill OCR with Gemini 2.5 Flash Vision or offline fallback",
 )
-async def parse_stock_ocr(req: OcrParseRequest) -> OcrBillDraft:
+async def parse_stock_ocr(
+    req: OcrParseRequest,
+    store_id: str = Depends(get_current_store_id),
+) -> OcrBillDraft:
     """
     Contract E9: POST /api/v1/stock/ocr/parse
     Parses distributor invoice with visible offline_fallback for demo bill INV-8821.
@@ -56,7 +44,7 @@ async def parse_stock_ocr(req: OcrParseRequest) -> OcrBillDraft:
 )
 async def commit_stock_intake(
     req: StockIntakeCommitRequest,
-    store_id: str = Depends(get_stock_store_id),
+    store_id: str = Depends(get_current_store_id),
     db: aiosqlite.Connection = Depends(get_db),
 ) -> StockIntakeResponse:
     """
