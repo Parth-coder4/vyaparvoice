@@ -57,8 +57,10 @@ class SaltSubstituteOption(BaseModel):
 
 class VoiceParseRequest(BaseModel):
     mode: StoreMode
-    transcript: str
+    transcript: str = ""
     audio_b64: Optional[str] = None
+    audio_mime: Optional[str] = None
+    language: Optional[str] = None
     cart_snapshot: List[Dict[str, Any]] = Field(default_factory=list)
 
 

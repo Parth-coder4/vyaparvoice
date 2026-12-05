@@ -28,6 +28,7 @@ const HINGLISH_CHIPS: Record<StoreMode, string[]> = {
 export interface VoiceOrbDockProps {
   className?: string;
   isListening?: boolean;
+  isProcessing?: boolean;
   transcript?: string;
   mode?: StoreMode;
   error?: string | null;
@@ -39,6 +40,7 @@ export interface VoiceOrbDockProps {
 export function VoiceOrbDock({
   className,
   isListening: propListening,
+  isProcessing = false,
   transcript: propTranscript,
   mode: propMode,
   error,
@@ -74,6 +76,7 @@ export function VoiceOrbDock({
   };
 
   const handleToggle = () => {
+    if (isProcessing) return;
     if (onToggleListening) {
       onToggleListening(!isListening);
     } else {
@@ -143,19 +146,44 @@ export function VoiceOrbDock({
         <button
           type="button"
           onClick={handleToggle}
+          disabled={isProcessing}
+          aria-busy={isProcessing}
           aria-label={isListening ? "Stop voice listening" : "Start voice listening"}
           aria-pressed={isListening}
           // Minimum 56x56px touch target (> 44px)
           className={cn(
             "min-h-[56px] min-w-[56px] w-14 h-14 rounded-full",
-            "flex items-center justify-center cursor-pointer transition-all duration-base shrink-0",
+            "flex items-center justify-center transition-all duration-base shrink-0",
             "focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-offset-2 focus-visible:ring-primary",
-            isListening
-              ? "bg-accent text-surface animate-pulse ring-4 ring-accent/30 shadow-md scale-105"
-              : "bg-primary text-surface hover:opacity-95 shadow-md active:scale-95"
+            isProcessing
+              ? "bg-secondary text-surface cursor-wait opacity-90 shadow-md"
+              : isListening
+              ? "bg-accent text-surface animate-pulse ring-4 ring-accent/30 shadow-md scale-105 cursor-pointer"
+              : "bg-primary text-surface hover:opacity-95 shadow-md active:scale-95 cursor-pointer"
           )}
         >
-          {isListening ? (
+          {isProcessing ? (
+            <svg
+              className="w-6 h-6 animate-spin"
+              fill="none"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <circle
+                className="opacity-25"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                strokeWidth="4"
+              />
+              <path
+                className="opacity-75"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8v8H4z"
+              />
+            </svg>
+          ) : isListening ? (
             // Waveform pulse / Stop icon
             <svg
               className="w-6 h-6 animate-spin"
@@ -205,7 +233,9 @@ export function VoiceOrbDock({
               }}
               aria-label="Type voice command or item"
               placeholder={
-                isListening
+                isProcessing
+                  ? "Analyzing voice..."
+                  : isListening
                   ? "Sun rahe hain... Boliye ya type karein..."
                   : "Boliye ya type karein: 20 wala nariyal tel, paav chini..."
               }
@@ -213,16 +243,31 @@ export function VoiceOrbDock({
                 "w-full min-h-[44px] px-3 py-2 bg-surface text-text rounded-md border border-text/15",
                 "text-sm font-base placeholder:text-text/50",
                 "focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary",
-                isListening && "border-accent ring-1 ring-accent/30"
+                isListening && "border-accent ring-1 ring-accent/30",
+                isProcessing && "border-secondary ring-1 ring-secondary/30"
               )}
             />
             <div
               role="region"
               aria-live="polite"
               aria-atomic="true"
-              className={error ? "text-[11px] text-error font-medium mt-0.5 truncate" : "sr-only"}
+              className={
+                error
+                  ? "text-[11px] text-error font-medium mt-0.5 truncate"
+                  : isProcessing
+                  ? "text-[11px] text-secondary font-medium mt-0.5 truncate"
+                  : "sr-only"
+              }
             >
-              {error ? error : transcript ? transcript : isListening ? "Sun rahe hain... Boliye..." : ""}
+              {error
+                ? error
+                : isProcessing
+                ? "Analyzing voice..."
+                : transcript
+                ? transcript
+                : isListening
+                ? "Sun rahe hain... Boliye..."
+                : ""}
             </div>
           </div>
 

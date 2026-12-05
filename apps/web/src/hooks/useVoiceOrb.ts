@@ -87,6 +87,98 @@ export interface UseVoiceOrbOptions {
   onError?: (error: Error) => void;
 }
 
+export const PREFERRED_AUDIO_MIMES = [
+  "audio/webm;codecs=opus",
+  "audio/webm",
+  "audio/mp4;codecs=mp4a.40.2",
+  "audio/mp4",
+  "audio/ogg;codecs=opus",
+  "audio/ogg",
+] as const;
+
+export const MIN_AUDIO_BLOB_BYTES = 400;
+export const MAX_RECORDING_MS = 10000;
+
+export function isChromeDesktopBrowser(): boolean {
+  if (typeof window === "undefined" || typeof navigator === "undefined") {
+    return false;
+  }
+
+  const ua = navigator.userAgent || "";
+  const hasSpeechRec = Boolean(
+    (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+  );
+  if (!hasSpeechRec) {
+    return false;
+  }
+
+  const isMobileUa =
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
+  const isIpadDesktopUa =
+    /Macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1;
+  const isBrave = Boolean((navigator as any).brave);
+  const isOpera = /OPR\//i.test(ua);
+  const isVivaldi = /Vivaldi\//i.test(ua);
+  const isSamsung = /SamsungBrowser/i.test(ua);
+  const isFirefox = /Firefox\//i.test(ua);
+  const isChromeOrEdge = /(Chrome|Chromium|Edg)\//i.test(ua);
+
+  return (
+    isChromeOrEdge &&
+    !isMobileUa &&
+    !isIpadDesktopUa &&
+    !isBrave &&
+    !isOpera &&
+    !isVivaldi &&
+    !isSamsung &&
+    !isFirefox
+  );
+}
+
+export function pickSupportedAudioMime(): string {
+  if (
+    typeof MediaRecorder === "undefined" ||
+    typeof MediaRecorder.isTypeSupported !== "function"
+  ) {
+    return "";
+  }
+  for (const mime of PREFERRED_AUDIO_MIMES) {
+    try {
+      if (MediaRecorder.isTypeSupported(mime)) {
+        return mime;
+      }
+    } catch {
+      // Ignore invalid MIME query errors on older engines
+    }
+  }
+  return "";
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  if (typeof blob.arrayBuffer === "function") {
+    const buffer = await blob.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = result.indexOf(",");
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () =>
+      reject(reader.error || new Error("Failed to read recorded audio"));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
   const storeMode = usePosStore((state) => state.activeMode);
   const activeMode = options.mode ?? storeMode;
@@ -104,14 +196,51 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
   );
   const [latencyMs, setLatencyMs] = React.useState<number>(140);
   const [isSpeaking, setIsSpeaking] = React.useState<boolean>(false);
+  const [isProcessing, setIsProcessing] = React.useState<boolean>(false);
   const [lastResponse, setLastResponse] = React.useState<VoiceParseResponse | null>(null);
   const [error, setError] = React.useState<string | null>(null);
 
   const activeAudioRef = React.useRef<HTMLAudioElement | null>(null);
   const recognitionRef = React.useRef<any>(null);
+  const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = React.useRef<MediaStream | null>(null);
+  const audioChunksRef = React.useRef<Blob[]>([]);
+  const recordTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isStartingRecordingRef = React.useRef<boolean>(false);
+  const isProcessingRef = React.useRef<boolean>(false);
+  const isMountedRef = React.useRef<boolean>(true);
+  const justUnlockedSpeechRef = React.useRef<boolean>(false);
   const finalDispatchedRef = React.useRef<boolean>(false);
   const latestTranscriptRef = React.useRef<string>("");
+  const optionsRef = React.useRef(options);
+  optionsRef.current = options;
+  const isSpeakingRef = React.useRef(isSpeaking);
+  isSpeakingRef.current = isSpeaking;
   const [speechLang, setSpeechLang] = React.useState<"en-IN" | "hi-IN">("en-IN");
+
+  const setProcessingState = React.useCallback((next: boolean) => {
+    isProcessingRef.current = next;
+    if (isMountedRef.current) {
+      setIsProcessing(next);
+    }
+  }, []);
+
+  const releaseMediaResources = React.useCallback(() => {
+    if (recordTimerRef.current) {
+      clearTimeout(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {}
+      });
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    audioChunksRef.current = [];
+  }, []);
 
   // Sync with store's offlineMode toggle bidirectionally
   React.useEffect(() => {
@@ -376,6 +505,265 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
   });
 
   /**
+   * Encode recorded audio blob and upload to /api/v1/voice/parse (Groq Whisper ASR + parser)
+   */
+  const uploadAndParseAudio = React.useCallback(
+    async (audioBlob: Blob, audioMime: string): Promise<void> => {
+      setProcessingState(true);
+      setError(null);
+
+      try {
+        const audioBase64 = await blobToBase64(audioBlob);
+        if (!isMountedRef.current) return;
+
+        const effectiveCartSnapshot =
+          usePosStore.getState().cartsByMode[activeMode] || [];
+
+        const response = await apiClient.post<VoiceParseResponse>(
+          "/api/v1/voice/parse",
+          {
+            audio_b64: audioBase64,
+            audio_mime: audioMime,
+            transcript: "",
+            mode: activeMode,
+            cart_snapshot: effectiveCartSnapshot,
+            language: speechLang,
+          }
+        );
+
+        if (!isMountedRef.current) return;
+
+        const data = response.data;
+        setLastResponse(data);
+        setLatencyMs(data.latency_ms || 140);
+        setEngineMode(data.engine_mode);
+
+        const normalized = (data.normalized_transcript || "").trim();
+        if (normalized) {
+          setStoreTranscript(data.normalized_transcript);
+          if (data.engine_mode === "offline_fallback") {
+            toastOffline({
+              message: "100% Offline SQLite Edge Parser - Zero Lag",
+            });
+          }
+          await optionsRef.current.onParsed?.(data);
+          if (data.tts_reply_hi) {
+            speakText(data.tts_reply_hi);
+          }
+        } else {
+          const msg =
+            data.tts_reply_hi ||
+            "Could not transcribe voice audio — please speak clearly or type your command below.";
+          setError(msg);
+          usePosStore.getState().addToast({
+            type: "info",
+            title: "Voice Input",
+            message: msg,
+          });
+          optionsRef.current.onError?.(new Error(msg));
+        }
+      } catch (err: any) {
+        if (!isMountedRef.current) return;
+        const errObj =
+          err instanceof Error
+            ? err
+            : new Error(err?.message || "Voice audio upload failed");
+        const msg =
+          errObj.message ||
+          "Could not analyze voice audio — check connection or type your command below.";
+        setError(msg);
+        usePosStore.getState().addToast({
+          type: "error",
+          title: "Voice Processing Error",
+          message: msg,
+        });
+        optionsRef.current.onError?.(errObj);
+      } finally {
+        setProcessingState(false);
+      }
+    },
+    [activeMode, setProcessingState, setStoreTranscript, speakText, speechLang, toastOffline]
+  );
+
+  /**
+   * MediaRecorder fallback capture for mobile browsers and non-Chrome/Edge desktop browsers
+   */
+  const startRecording = React.useCallback(async () => {
+    if (typeof window === "undefined") return;
+    if (isProcessingRef.current || isStartingRecordingRef.current) return;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
+      return;
+    }
+
+    const wasUnlockingSpeech = justUnlockedSpeechRef.current;
+    justUnlockedSpeechRef.current = false;
+    if (
+      !wasUnlockingSpeech &&
+      (isSpeakingRef.current ||
+        (typeof window !== "undefined" && Boolean(window.speechSynthesis?.speaking)))
+    ) {
+      stopSpeaking();
+    }
+
+    const isDeviceOffline =
+      offlineMode ||
+      (typeof navigator !== "undefined" && navigator.onLine === false);
+    if (isDeviceOffline) {
+      const msg =
+        "Offline mode active — type your command or tap a demo chip below.";
+      setError(msg);
+      usePosStore.getState().addToast({
+        type: "offline",
+        title: "Voice Recording Offline",
+        message: msg,
+      });
+      optionsRef.current.onError?.(new Error(msg));
+      setStoreListening(false);
+      return;
+    }
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      const msg =
+        "Microphone recording unsupported in this browser — type your command below.";
+      setError(msg);
+      usePosStore.getState().addToast({
+        type: "info",
+        title: "Use Typing Input",
+        message: msg,
+      });
+      optionsRef.current.onError?.(new Error(msg));
+      setStoreListening(false);
+      return;
+    }
+
+    isStartingRecordingRef.current = true;
+    setError(null);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!isMountedRef.current) {
+        stream.getTracks().forEach((track) => {
+          try {
+            track.stop();
+          } catch {}
+        });
+        return;
+      }
+
+      mediaStreamRef.current = stream;
+      const mimeType = pickSupportedAudioMime();
+      let recorder: MediaRecorder;
+      try {
+        recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType })
+          : new MediaRecorder(stream);
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
+
+      audioChunksRef.current = [];
+      let hadRecorderError = false;
+
+      recorder.ondataavailable = (event: BlobEvent) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onerror = (event: any) => {
+        hadRecorderError = true;
+        releaseMediaResources();
+        if (!isMountedRef.current) return;
+        setStoreListening(false);
+        const detail =
+          event?.error?.message || event?.message || "Microphone recording failed";
+        const msg = `${detail} — please try again or type your command below.`;
+        setError(msg);
+        usePosStore.getState().addToast({
+          type: "error",
+          title: "Microphone Error",
+          message: msg,
+        });
+        optionsRef.current.onError?.(new Error(msg));
+      };
+
+      recorder.onstop = async () => {
+        const chunks = audioChunksRef.current;
+        const recMime = recorder.mimeType || mimeType || "audio/webm";
+        releaseMediaResources();
+        if (!isMountedRef.current) return;
+        setStoreListening(false);
+        if (hadRecorderError) return;
+
+        const audioBlob = new Blob(chunks, { type: recMime });
+        if (audioBlob.size < MIN_AUDIO_BLOB_BYTES) {
+          const msg =
+            "Recording too short — please speak clearly or type your command below.";
+          setError(msg);
+          usePosStore.getState().addToast({
+            type: "info",
+            title: "No Speech Captured",
+            message: msg,
+          });
+          optionsRef.current.onError?.(new Error(msg));
+          return;
+        }
+
+        await uploadAndParseAudio(audioBlob, audioBlob.type || recMime);
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setStoreListening(true);
+
+      if (recordTimerRef.current) {
+        clearTimeout(recordTimerRef.current);
+      }
+      recordTimerRef.current = setTimeout(() => {
+        recordTimerRef.current = null;
+        if (mediaRecorderRef.current === recorder && recorder.state === "recording") {
+          try {
+            recorder.stop();
+          } catch {}
+        }
+      }, MAX_RECORDING_MS);
+    } catch (err: any) {
+      releaseMediaResources();
+      if (!isMountedRef.current) return;
+      setStoreListening(false);
+      const errName = err?.name || "";
+      const msg =
+        errName === "NotAllowedError" || errName === "PermissionDeniedError"
+          ? "Microphone permission denied — allow mic access or type your command below."
+          : errName === "NotFoundError" || errName === "DevicesNotFoundError"
+          ? "No microphone found — type your command below."
+          : "Could not start microphone — type your command below.";
+      setError(msg);
+      usePosStore.getState().addToast({
+        type: "info",
+        title: "Voice Input",
+        message: msg,
+      });
+      optionsRef.current.onError?.(err instanceof Error ? err : new Error(msg));
+    } finally {
+      isStartingRecordingRef.current = false;
+    }
+  }, [
+    offlineMode,
+    releaseMediaResources,
+    setStoreListening,
+    stopSpeaking,
+    uploadAndParseAudio,
+  ]);
+
+  const startRecordingRef = React.useRef(startRecording);
+  startRecordingRef.current = startRecording;
+
+  /**
    * Browser SpeechRecognition (hi-IN supports Hindi + Hinglish)
    */
   const startSpeechRecognition = React.useCallback(() => {
@@ -385,14 +773,7 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      const msg = "Voice dictation unsupported in this browser — type your command below.";
-      setError(msg);
-      usePosStore.getState().addToast({
-        type: "info",
-        title: "Use Typing Input",
-        message: msg,
-      });
-      setStoreListening(false);
+      void startRecordingRef.current();
       return;
     }
 
@@ -412,12 +793,14 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
       latestTranscriptRef.current = "";
 
       recognition.onstart = () => {
+        if (recognitionRef.current !== recognition) return;
         stopSpeaking(); // Barge-in
         setError(null);
         setStoreListening(true);
       };
 
       recognition.onresult = (event: any) => {
+        if (recognitionRef.current !== recognition) return;
         const results = Array.from(event.results || []);
         const text = results
           .map((r: any) => r?.[0]?.transcript || "")
@@ -435,15 +818,27 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
       };
 
       recognition.onerror = (event: any) => {
+        if (recognitionRef.current !== recognition) return;
         const errCode = event?.error || "unknown";
         setStoreListening(false);
-        if (errCode === "aborted") return;
+        if (errCode === "aborted") {
+          recognitionRef.current = null;
+          return;
+        }
+
+        if (
+          errCode === "network" ||
+          errCode === "service-not-allowed" ||
+          errCode === "audio-capture"
+        ) {
+          recognitionRef.current = null;
+          void startRecordingRef.current();
+          return;
+        }
 
         const msg =
-          errCode === "not-allowed" || errCode === "service-not-allowed"
+          errCode === "not-allowed"
             ? "Microphone permission denied — type your command below."
-            : errCode === "network"
-            ? "Browser speech needs internet — type your command below (Offline parser ready)."
             : errCode === "no-speech"
             ? "No speech detected. Try again or type below."
             : `Voice error (${errCode}) — type your command below.`;
@@ -457,6 +852,8 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
       };
 
       recognition.onend = () => {
+        if (recognitionRef.current !== recognition) return;
+        recognitionRef.current = null;
         setStoreListening(false);
         if (latestTranscriptRef.current && !finalDispatchedRef.current) {
           finalDispatchedRef.current = true;
@@ -467,8 +864,9 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
       recognitionRef.current = recognition;
       recognition.start();
     } catch {
+      recognitionRef.current = null;
       setStoreListening(false);
-      setError("Could not start microphone — type your command below.");
+      void startRecordingRef.current();
     }
   }, [parseTranscript, setStoreListening, setStoreTranscript, speechLang, stopSpeaking]);
 
@@ -478,15 +876,26 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
   const stopSpeakingRef = React.useRef(stopSpeaking);
   stopSpeakingRef.current = stopSpeaking;
 
-  // Clean up active recognition / VAD / TTS ONLY on actual unmount
+  const releaseMediaResourcesRef = React.useRef(releaseMediaResources);
+  releaseMediaResourcesRef.current = releaseMediaResources;
+
+  // Clean up active recognition / MediaRecorder / VAD / TTS ONLY on actual unmount
   React.useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (recognitionRef.current) {
         try {
           recognitionRef.current.abort();
         } catch {}
         recognitionRef.current = null;
       }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {}
+      }
+      releaseMediaResourcesRef.current();
       if (vadRef.current && typeof vadRef.current.pause === "function") {
         try {
           vadRef.current.pause();
@@ -508,15 +917,59 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
           recognitionRef.current.stop();
         } catch {}
       }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {}
+      }
       setStoreListening(false);
-    } else {
-      stopSpeaking(); // Barge-in
-      startSpeechRecognition();
+      return;
     }
-  }, [isStoreListening, setStoreListening, startSpeechRecognition, stopSpeaking, vad]);
+
+    if (isProcessingRef.current || isStartingRecordingRef.current) {
+      return;
+    }
+
+    const activelySpeaking =
+      isSpeakingRef.current ||
+      (typeof window !== "undefined" && Boolean(window.speechSynthesis?.speaking));
+
+    if (activelySpeaking) {
+      stopSpeaking();
+      justUnlockedSpeechRef.current = false;
+    } else if (
+      typeof window !== "undefined" &&
+      window.speechSynthesis &&
+      typeof SpeechSynthesisUtterance !== "undefined"
+    ) {
+      try {
+        const unlock = new SpeechSynthesisUtterance("");
+        unlock.volume = 0;
+        window.speechSynthesis.speak(unlock);
+        justUnlockedSpeechRef.current = true;
+      } catch {
+        justUnlockedSpeechRef.current = false;
+      }
+    }
+
+    if (isChromeDesktopBrowser()) {
+      justUnlockedSpeechRef.current = false;
+      startSpeechRecognition();
+    } else {
+      void startRecording();
+    }
+  }, [
+    isStoreListening,
+    setStoreListening,
+    startRecording,
+    startSpeechRecognition,
+    stopSpeaking,
+    vad,
+  ]);
 
   return {
     isListening: isStoreListening,
+    isProcessing,
     setIsListening: setStoreListening,
     toggleListening,
     transcript: storeTranscript,

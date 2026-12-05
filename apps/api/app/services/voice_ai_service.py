@@ -16,9 +16,10 @@ Constraints & Capabilities:
    Electrical ratings/wire coils) in Whisper prompts.
 """
 
+import base64
 import logging
 import time
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 import aiosqlite
 import httpx
 
@@ -68,6 +69,24 @@ STORE_VOCAB_PROMPTS = {
 }
 
 
+_AUDIO_MIME_MAP: Dict[str, Tuple[str, str]] = {
+    "audio/webm": ("audio.webm", "audio/webm"),
+    "video/webm": ("audio.webm", "audio/webm"),
+    "audio/mp4": ("audio.mp4", "audio/mp4"),
+    "video/mp4": ("audio.mp4", "audio/mp4"),
+    "audio/m4a": ("audio.m4a", "audio/mp4"),
+    "audio/x-m4a": ("audio.m4a", "audio/mp4"),
+    "audio/mp4a-latm": ("audio.m4a", "audio/mp4"),
+    "audio/aac": ("audio.aac", "audio/aac"),
+    "audio/ogg": ("audio.ogg", "audio/ogg"),
+    "audio/mpeg": ("audio.mp3", "audio/mpeg"),
+    "audio/mpga": ("audio.mpga", "audio/mpeg"),
+    "audio/flac": ("audio.flac", "audio/flac"),
+    "audio/wav": ("audio.wav", "audio/wav"),
+    "audio/x-wav": ("audio.wav", "audio/wav"),
+}
+
+
 class VoiceAiService:
     """
     Voice AI orchestration service. Dispatches between Groq/Gemini cloud pipeline
@@ -78,21 +97,62 @@ class VoiceAiService:
         self.catalog = catalog or CANONICAL_SKUS
         self.offline_parser = HinglishParser(self.catalog)
 
-    async def _transcribe_audio_groq(self, audio_b64: str, mode: StoreMode) -> Optional[str]:
+    @staticmethod
+    def _resolve_audio_file_meta(mime: Optional[str]) -> Tuple[str, str]:
+        """Map browser MediaRecorder MIME types (with optional codec params) to filename and content-type."""
+        base_mime = (mime or "").split(";", 1)[0].strip().lower()
+        return _AUDIO_MIME_MAP.get(base_mime, ("audio.wav", "audio/wav"))
+
+    @staticmethod
+    def _decode_audio_b64(audio_b64: str, mime: Optional[str] = None) -> Tuple[bytes, Optional[str]]:
+        """Strip optional data URI prefix, infer MIME if omitted, and decode base64 audio bytes."""
+        raw = audio_b64.strip()
+        resolved_mime = mime
+        if raw.lower().startswith("data:") and "," in raw:
+            header, raw = raw.split(",", 1)
+            raw = raw.strip()
+            if not resolved_mime:
+                uri_mime = header[5:].split(";base64", 1)[0].strip()
+                if uri_mime:
+                    resolved_mime = uri_mime
+        if not raw:
+            raise ValueError("Empty base64 audio payload")
+        return base64.b64decode(raw), resolved_mime
+
+    @staticmethod
+    def _normalize_whisper_language(language: Optional[str]) -> str:
+        """Normalize BCP-47 tags like 'hi-IN'/'en-IN' to ISO-639-1 codes expected by Whisper."""
+        if not language:
+            return "hi"
+        base = language.split("-", 1)[0].strip().lower()
+        if len(base) == 2 and base.isalpha():
+            return base
+        return "hi"
+
+    async def _transcribe_audio_groq(
+        self,
+        audio_b64: str,
+        mode: StoreMode,
+        mime: Optional[str] = None,
+        language: Optional[str] = None,
+    ) -> Optional[str]:
         """Calls Groq whisper-large-v3-turbo with Store Mode vocab prompt."""
         if not settings.GROQ_API_KEY:
             return None
 
         prompt = STORE_VOCAB_PROMPTS.get(mode, STORE_VOCAB_PROMPTS["kirana"])
         try:
-            import base64
-            audio_bytes = base64.b64decode(audio_b64)
-            async with httpx.AsyncClient(timeout=4.0) as client:
-                files = {"file": ("audio.wav", audio_bytes, "audio/wav")}
+            audio_bytes, resolved_mime = self._decode_audio_b64(audio_b64, mime)
+            if not audio_bytes:
+                return None
+            filename, content_type = self._resolve_audio_file_meta(resolved_mime)
+            whisper_lang = self._normalize_whisper_language(language)
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                files = {"file": (filename, audio_bytes, content_type)}
                 data = {
                     "model": "whisper-large-v3-turbo",
                     "prompt": prompt,
-                    "language": "hi",
+                    "language": whisper_lang,
                     "response_format": "json",
                 }
                 headers = {"Authorization": f"Bearer {settings.GROQ_API_KEY}"}
@@ -103,9 +163,9 @@ class VoiceAiService:
                     data=data,
                 )
                 if resp.status_code == 200:
-                    return resp.json().get("text")
-                else:
-                    logger.warning(f"Groq Whisper returned HTTP {resp.status_code}: {resp.text}")
+                    text = (resp.json().get("text") or "").strip()
+                    return text or None
+                logger.warning(f"Groq Whisper returned HTTP {resp.status_code}: {resp.text}")
         except Exception as e:
             logger.warning(f"Groq Whisper transcription failed: {e}")
         return None
@@ -139,23 +199,34 @@ class VoiceAiService:
         Gracefully defaults to offline_fallback parser when external keys are absent.
         """
         t0 = time.perf_counter()
-        raw_transcript = req.transcript or ""
+        raw_transcript = (req.transcript or "").strip()
         used_cloud_asr = False
 
         # Step 1: If audio_b64 is passed, attempt cloud ASR if GROQ_API_KEY is present
         if req.audio_b64 and not raw_transcript:
-            asr_text = await self._transcribe_audio_groq(req.audio_b64, req.mode)
-            if asr_text:
-                raw_transcript = asr_text
+            asr_text = await self._transcribe_audio_groq(
+                req.audio_b64,
+                req.mode,
+                mime=req.audio_mime,
+                language=req.language,
+            )
+            asr_clean = asr_text.strip() if asr_text else ""
+            if asr_clean:
+                raw_transcript = asr_clean
                 used_cloud_asr = True
             else:
                 latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+                reply = (
+                    "Cloud ASR key uplabdh nahi hai. Kripya browser mic ya typing ka upyog karein."
+                    if not settings.GROQ_API_KEY
+                    else "Awaaz samajh nahi aayi ya audio transcribe nahi ho saka. Kripya dobara bolein ya type karein."
+                )
                 return VoiceParseResponse(
                     normalized_transcript="",
                     latency_ms=latency_ms,
                     engine_mode="offline_fallback",
                     deltas=[],
-                    tts_reply_hi="Offline mode mein audio transcribe nahi ho saka. Kripya browser mic ya typing ka upyog karein.",
+                    tts_reply_hi=reply,
                 )
 
         # Step 2: Run deterministic parser against store-scoped inventory

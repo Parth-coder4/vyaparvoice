@@ -64,6 +64,7 @@ export default function StockIntakePage() {
 
   const {
     isListening: isVoiceListening,
+    isProcessing: isVoiceProcessing,
     transcript: liveVoiceTranscript,
     toggleListening: toggleVoiceListening,
     error: voiceError,
@@ -323,9 +324,16 @@ export default function StockIntakePage() {
                       Hinglish Voice Restock
                     </h3>
                   </div>
-                  <span className="font-label-caps text-[10px] px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-bold">
-                    Zero-LLM Math
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-label-caps text-[10px] px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-bold">
+                      Zero-LLM Math
+                    </span>
+                    {isVoiceProcessing && (
+                      <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-primary/10 text-primary font-semibold">
+                        Analyzing voice...
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="p-3 bg-surface-container-low rounded-xl border border-surface-container space-y-2">
@@ -421,6 +429,7 @@ export default function StockIntakePage() {
       <VoiceOrbDock
         mode={activeMode}
         isListening={isVoiceListening}
+        isProcessing={isVoiceProcessing}
         transcript={liveVoiceTranscript}
         error={voiceError}
         onToggleListening={toggleVoiceListening}

@@ -398,6 +398,7 @@ export function CheckoutPosContent({
 
   const {
     isListening,
+    isProcessing,
     transcript,
     toggleListening,
     parseTranscript,
@@ -743,19 +744,24 @@ export function CheckoutPosContent({
                 <span
                   className={cn(
                     "animate-ping absolute inline-flex h-full w-full rounded-full opacity-75",
-                    isListening ? "bg-accent" : "bg-secondary"
+                    isListening ? "bg-accent" : isProcessing ? "bg-primary" : "bg-secondary"
                   )}
                 />
                 <span
                   className={cn(
                     "relative inline-flex rounded-full h-2 w-2",
-                    isListening ? "bg-accent" : "bg-secondary"
+                    isListening ? "bg-accent" : isProcessing ? "bg-primary" : "bg-secondary"
                   )}
                 />
               </span>
               <span className="font-mono text-xs uppercase font-bold text-secondary tracking-wider">
                 Live Speech Parser
               </span>
+              {isProcessing && (
+                <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary font-mono text-[10px] font-semibold">
+                  Analyzing voice...
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -793,7 +799,9 @@ export function CheckoutPosContent({
               </svg>
             </div>
             <p className="font-base text-sm text-text leading-snug truncate">
-              {transcript ? (
+              {isProcessing ? (
+                <span className="text-primary font-medium">Analyzing voice...</span>
+              ) : transcript ? (
                 <span>{`"${transcript}"`}</span>
               ) : (
                 <span className="text-text/60 italic">
@@ -844,6 +852,7 @@ export function CheckoutPosContent({
       {/* Voice Orb Dock */}
       <VoiceOrbDock
         isListening={isListening}
+        isProcessing={isProcessing}
         transcript={transcript}
         mode={activeMode}
         error={voiceError}
