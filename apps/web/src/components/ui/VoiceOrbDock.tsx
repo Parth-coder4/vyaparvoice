@@ -47,7 +47,7 @@ export function VoiceOrbDock({
   onChipClick,
   onToggleListening,
   onSubmitTranscript,
-}: VoiceOrbDockProps = {}) {
+}: VoiceOrbDockProps) {
   const storeMode = usePosStore((state) => state.activeMode);
   const storeListening = usePosStore((state) => state.isListening);
   const toggleListening = usePosStore((state) => state.toggleListening);

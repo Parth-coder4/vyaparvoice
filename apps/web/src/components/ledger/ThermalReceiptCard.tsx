@@ -30,8 +30,11 @@ export interface ThermalReceiptCardProps {
   bisId?: string;
   phone?: string;
   customerName?: string;
+  paymentMode?: string;
+  isPendingSync?: boolean;
   items?: ReceiptItem[];
   subtotalPaise?: number;
+  gstPaise?: number;
   prevDuePaise?: number;
   todayBillPaise?: number;
   totalDuePaise?: number;
@@ -56,8 +59,11 @@ export function ThermalReceiptCard({
   bisId: bisIdProp,
   phone: phoneProp,
   customerName: customerNameProp,
+  paymentMode: paymentModeProp,
+  isPendingSync = false,
   items: itemsProp,
   subtotalPaise: subtotalPaiseProp,
+  gstPaise: gstPaiseProp,
   prevDuePaise: prevDuePaiseProp,
   todayBillPaise: todayBillPaiseProp,
   totalDuePaise: totalDuePaiseProp,
@@ -95,6 +101,11 @@ export function ThermalReceiptCard({
   const [track, setTrack] = React.useState<ReceiptTrack>(
     initialTrack ?? demo?.track ?? "estimate"
   );
+  React.useEffect(() => {
+    if (initialTrack) {
+      setTrack(initialTrack);
+    }
+  }, [receiptId, initialTrack]);
   const [isPrinting, setIsPrinting] = React.useState(false);
   const autoPrintedReceiptIdRef = React.useRef<string | null>(null);
 
@@ -105,8 +116,14 @@ export function ThermalReceiptCard({
   const todayBillRs = (todayBillPaise / 100).toFixed(2);
   const totalDueRs = (totalDuePaise / 100).toFixed(2);
 
-  const gstPaise = isPakka ? Math.round(subtotalPaise * 0.05) : 0;
+  const gstPaise = isPakka
+    ? gstPaiseProp !== undefined && track === initialTrack
+      ? gstPaiseProp
+      : Math.round(subtotalPaise * 0.05)
+    : 0;
   const gstRs = (gstPaise / 100).toFixed(2);
+  const isUdhaarAccount =
+    paymentModeProp === "udhaar" || (!paymentModeProp && (prevDuePaise > 0 || totalDuePaise > 0));
 
   const receiptPrintData: ReceiptPrintData = {
     receiptId,
@@ -371,9 +388,15 @@ export function ThermalReceiptCard({
             Thermal Voucher Output
           </span>
         </div>
-        <span className="font-mono text-[10px] bg-secondary/15 text-secondary px-2 py-0.5 rounded-full font-bold">
-          140ms SQLITE SYNCED
-        </span>
+        {isPendingSync ? (
+          <span className="font-mono text-[10px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-bold">
+            PENDING SYNC
+          </span>
+        ) : (
+          <span className="font-mono text-[10px] bg-secondary/15 text-secondary px-2 py-0.5 rounded-full font-bold">
+            140ms SQLITE SYNCED
+          </span>
+        )}
       </div>
 
       <div className="p-4 space-y-3.5">
@@ -458,7 +481,12 @@ export function ThermalReceiptCard({
           </div>
           {customerName && (
             <div className="text-left text-xs text-neutral-800 font-semibold pt-0.5">
-              Customer: <span className="text-primary font-bold">{customerName}</span> (Udhaar Account)
+              Customer: <span className="text-primary font-bold">{customerName}</span>{" "}
+              {isUdhaarAccount
+                ? "(Udhaar Account)"
+                : paymentModeProp
+                  ? `(${paymentModeProp.toUpperCase()})`
+                  : ""}
             </div>
           )}
         </div>
@@ -530,19 +558,32 @@ export function ThermalReceiptCard({
             <span className="font-bold text-primary">{`+ ₹${todayBillRs}`}</span>
           </div>
 
-          <div className="pt-2 border-t border-neutral-300 flex justify-between items-baseline">
-            <div>
-              <span className="text-sm font-bold text-primary block">
-                TOTAL DUE (KHATA)
-              </span>
-              <span className="font-mono text-[11px] font-bold text-error block">
-                {`Prev Due ₹${prevDueRs} + Today ₹${todayBillRs} = ₹${totalDueRs} Due`}
+          {isUdhaarAccount ? (
+            <div className="pt-2 border-t border-neutral-300 flex justify-between items-baseline">
+              <div>
+                <span className="text-sm font-bold text-primary block">
+                  TOTAL DUE (KHATA)
+                </span>
+                <span className="font-mono text-[11px] font-bold text-error block">
+                  {`Prev Due ₹${prevDueRs} + Today ₹${todayBillRs} = ₹${totalDueRs} Due`}
+                </span>
+              </div>
+              <span className="font-mono text-xl font-bold text-error">
+                {`₹${totalDueRs}`}
               </span>
             </div>
-            <span className="font-mono text-xl font-bold text-error">
-              {`₹${totalDueRs}`}
-            </span>
-          </div>
+          ) : (
+            <div className="pt-2 border-t border-neutral-300 flex justify-between items-baseline">
+              <div>
+                <span className="text-sm font-bold text-primary block">
+                  {`TOTAL PAID (${(paymentModeProp || "CASH").toUpperCase()})`}
+                </span>
+              </div>
+              <span className="font-mono text-xl font-bold text-secondary">
+                {`₹${todayBillRs}`}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Tamper-Proof Cryptographic Audit Verification */}

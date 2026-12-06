@@ -3,9 +3,10 @@ VyaparVoice v2.0 - Khata Customers, Cryptographic Ledger, and Dual-Track Receipt
 Contract Version: v1.0 (Endpoints E13, E14, E15, W6, R3, C1, C2, C4).
 """
 
+import base64
 import json
 import uuid
-from typing import List, Optional, Literal
+from typing import List, Optional, Literal, Tuple
 import aiosqlite
 from fastapi import APIRouter, Depends, Query, Path
 from pydantic import BaseModel, Field
@@ -14,6 +15,7 @@ from apps.api.app.core.clock import Clock
 from apps.api.app.core.database import get_db
 from apps.api.app.core.security import get_current_store_id
 from apps.api.app.core.errors import VyaparAppException
+from apps.api.app.mocks.voice_ocr_stubs import StoreMode, PaymentMode
 from apps.api.app.services.ledger_service import (
     LedgerService,
     LedgerVerifyResponse,
@@ -66,6 +68,45 @@ class CustomerTransactionResponse(BaseModel):
     ledger_seq_id: Optional[int] = None
     event_hash: Optional[str] = None
     timestamp: str
+
+
+class ReceiptSummary(BaseModel):
+    id: str
+    created_at: str
+    customer_name: Optional[str] = None
+    payment_mode: PaymentMode
+    total_paise: int
+    mode: StoreMode
+    track: ReceiptTrack
+    client_receipt_id: Optional[str] = None
+
+
+class ReceiptListResponse(BaseModel):
+    receipts: List[ReceiptSummary] = Field(default_factory=list)
+    next_cursor: Optional[str] = None
+    has_more: bool = False
+
+
+def _encode_receipt_cursor(created_at: str, receipt_id: str) -> str:
+    raw = json.dumps({"created_at": created_at, "id": receipt_id}, separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode_receipt_cursor(cursor: str) -> Tuple[str, str]:
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        created_at = payload["created_at"]
+        receipt_id = payload["id"]
+        if not isinstance(created_at, str) or not isinstance(receipt_id, str) or not created_at or not receipt_id:
+            raise ValueError("Invalid cursor fields")
+        return created_at, receipt_id
+    except Exception:
+        raise VyaparAppException(
+            status_code=422,
+            code="INVALID_CURSOR",
+            message="Invalid pagination cursor",
+        )
 
 
 # --- ENDPOINTS E13, E14, E15 ---
@@ -160,6 +201,131 @@ async def get_ledger_events(
 
 
 @router.get(
+    "/receipts",
+    response_model=ReceiptListResponse,
+    summary="List store-scoped receipts (newest first, cursor-paginated, filterable)",
+)
+async def list_receipts(
+    limit: int = Query(20, ge=1, le=100, description="Max receipts per page"),
+    cursor: Optional[str] = Query(None, description="Opaque pagination cursor"),
+    mode: Optional[str] = Query(None, description="Filter by trade mode: kirana, medical, electrical"),
+    payment_mode: Optional[str] = Query(None, description="Filter by payment mode: cash, upi, udhaar"),
+    date_from: Optional[str] = Query(None, description="Filter created_at >= date (YYYY-MM-DD or ISO)"),
+    date_to: Optional[str] = Query(None, description="Filter created_at <= date (YYYY-MM-DD or ISO)"),
+    search: Optional[str] = Query(None, description="Search by customer name or receipt id"),
+    store_id: str = Depends(get_current_store_id),
+    db: aiosqlite.Connection = Depends(get_db),
+) -> ReceiptListResponse:
+    """
+    Lists bills/receipts strictly scoped to the authenticated store, ordered newest first.
+    Supports cursor pagination and optional filtering by mode, payment_mode, date range, and search.
+    """
+    where_clauses: List[str] = ["r.store_id = ?"]
+    params: List[object] = [store_id]
+
+    if mode and mode.strip() and mode.strip().lower() != "all":
+        norm_mode = mode.strip().lower()
+        if norm_mode not in ("kirana", "medical", "electrical"):
+            raise VyaparAppException(
+                status_code=422,
+                code="INVALID_MODE",
+                message=f"Invalid mode '{mode}'. Must be kirana, medical, or electrical.",
+            )
+        where_clauses.append("r.mode = ?")
+        params.append(norm_mode)
+
+    if payment_mode and payment_mode.strip() and payment_mode.strip().lower() != "all":
+        norm_pm = payment_mode.strip().lower()
+        if norm_pm not in ("cash", "upi", "udhaar"):
+            raise VyaparAppException(
+                status_code=422,
+                code="INVALID_PAYMENT_MODE",
+                message=f"Invalid payment_mode '{payment_mode}'. Must be cash, upi, or udhaar.",
+            )
+        where_clauses.append("r.payment_mode = ?")
+        params.append(norm_pm)
+
+    if date_from and date_from.strip():
+        df = date_from.strip()
+        if len(df) == 10:
+            where_clauses.append("substr(r.created_at, 1, 10) >= ?")
+        else:
+            where_clauses.append("r.created_at >= ?")
+        params.append(df)
+
+    if date_to and date_to.strip():
+        dt = date_to.strip()
+        if len(dt) == 10:
+            where_clauses.append("substr(r.created_at, 1, 10) <= ?")
+        else:
+            where_clauses.append("r.created_at <= ?")
+        params.append(dt)
+
+    if search and search.strip():
+        term = f"%{search.strip().lower()}%"
+        where_clauses.append(
+            "(LOWER(COALESCE(kc.name, r.customer_name, '')) LIKE ? OR LOWER(r.id) LIKE ?)"
+        )
+        params.extend([term, term])
+
+    if cursor and cursor.strip():
+        cursor_created_at, cursor_id = _decode_receipt_cursor(cursor.strip())
+        where_clauses.append("(r.created_at < ? OR (r.created_at = ? AND r.id < ?))")
+        params.extend([cursor_created_at, cursor_created_at, cursor_id])
+
+    where_sql = " AND ".join(where_clauses)
+    query = f"""
+        SELECT
+            r.id,
+            r.created_at,
+            COALESCE(kc.name, r.customer_name) AS resolved_customer_name,
+            r.payment_mode,
+            r.total_paise,
+            r.mode,
+            r.track,
+            r.client_receipt_id
+        FROM receipts r
+        LEFT JOIN khata_customers kc
+            ON kc.id = r.customer_id AND kc.store_id = r.store_id
+        WHERE {where_sql}
+        ORDER BY r.created_at DESC, r.id DESC
+        LIMIT ?
+    """
+    params.append(limit + 1)
+
+    cur = await db.execute(query, params)
+    rows = await cur.fetchall()
+
+    has_more = len(rows) > limit
+    page_rows = rows[:limit]
+
+    receipts = [
+        ReceiptSummary(
+            id=r["id"],
+            created_at=r["created_at"],
+            customer_name=r["resolved_customer_name"],
+            payment_mode=r["payment_mode"],
+            total_paise=int(r["total_paise"]),
+            mode=r["mode"],
+            track=r["track"],
+            client_receipt_id=r["client_receipt_id"],
+        )
+        for r in page_rows
+    ]
+
+    next_cursor: Optional[str] = None
+    if has_more and page_rows:
+        last_row = page_rows[-1]
+        next_cursor = _encode_receipt_cursor(last_row["created_at"], last_row["id"])
+
+    return ReceiptListResponse(
+        receipts=receipts,
+        next_cursor=next_cursor,
+        has_more=has_more,
+    )
+
+
+@router.get(
     "/receipts/{receipt_id}",
     response_model=CheckoutReceiptResponse,
     summary="E15: Fetch Dual-Track (Pakka GST vs Estimate) receipt with cryptographic ledger hash",
@@ -191,7 +357,7 @@ async def get_receipt_by_id(
     store_name = store_row["shop_name"] if store_row and store_row["shop_name"] else "Shree Ganesh Retail and Medical"
     device_key = store_row["device_key"] if store_row and store_row["device_key"] else "EDL-POS-JAIPUR-04"
 
-    # Fetch customer name if present
+    # Fetch customer name if present (Khata customer -> receipts.customer_name -> ledger payload fallback)
     customer_name = None
     if row["customer_id"]:
         c_cur = await db.execute(
@@ -201,6 +367,8 @@ async def get_receipt_by_id(
         c_row = await c_cur.fetchone()
         if c_row:
             customer_name = c_row["name"]
+    if customer_name is None and "customer_name" in row.keys():
+        customer_name = row["customer_name"]
 
     # Parse items JSON
     try:
@@ -219,14 +387,19 @@ async def get_receipt_by_id(
         gst_paise = int(row["gst_paise"])
         total_paise = int(row["total_paise"])
 
-    # Fetch ledger event sequence ID and prev hash
+    # Fetch ledger event sequence ID, prev hash, and payload fallback
     evt_cur = await db.execute(
-        "SELECT seq_id, prev_hash FROM ledger_events WHERE event_id = ?",
+        "SELECT seq_id, prev_hash, payload_json FROM ledger_events WHERE event_id = ?",
         (row["ledger_event_id"],),
     )
     evt_row = await evt_cur.fetchone()
     ledger_seq_id = int(evt_row["seq_id"]) if evt_row else 1
     prev_hash = evt_row["prev_hash"] if evt_row else ("0" * 64)
+    if customer_name is None and evt_row and evt_row["payload_json"]:
+        try:
+            customer_name = json.loads(evt_row["payload_json"]).get("customer_name")
+        except Exception:
+            customer_name = None
 
     return CheckoutReceiptResponse(
         receipt_id=row["id"],

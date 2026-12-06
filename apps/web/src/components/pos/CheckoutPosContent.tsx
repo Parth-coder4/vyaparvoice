@@ -6,7 +6,8 @@ import { BottomTabNav } from "@/components/ui/BottomTabNav";
 import { VoiceOrbDock } from "@/components/ui/VoiceOrbDock";
 import { ToastHost } from "@/components/ui/ToastHost";
 import { Modal } from "@/components/ui/Modal";
-import { CheckoutCart, type CartItem, type CustomerOption } from "@/components/pos/CheckoutCart";
+import { CheckoutCart, type CartItem, type CustomerOption, type CustomerNameMode } from "@/components/pos/CheckoutCart";
+import { pickRandomIndianName, type GeneratedIndianCustomer } from "@/data/indianNames";
 import { ClarificationCard } from "@/components/pos/ClarificationCard";
 import { SaltSubstituteCard } from "@/components/pos/SaltSubstituteCard";
 import { StoreSetupModal } from "@/components/pos/StoreSetupModal";
@@ -322,6 +323,23 @@ export function CheckoutPosContent({
   const storeId = useAuthStore((state) => state.storeId);
 
   const [track, setTrack] = React.useState<ReceiptTrack>("gst_pakka");
+  const [customerNameMode, setCustomerNameMode] = React.useState<CustomerNameMode>("random");
+  const [walkInCustomerName, setWalkInCustomerName] = React.useState<string>("");
+  const [randomCustomer, setRandomCustomer] = React.useState<GeneratedIndianCustomer | null>(null);
+
+  const rollNextRandomCustomer = React.useCallback(() => {
+    setRandomCustomer((prev) => {
+      let next = pickRandomIndianName();
+      if (prev && (next.fullName === prev.fullName || next.customerId === prev.customerId)) {
+        next = pickRandomIndianName();
+      }
+      return next;
+    });
+  }, []);
+
+  React.useEffect(() => {
+    setRandomCustomer((prev) => prev ?? pickRandomIndianName());
+  }, []);
   const [customers, setCustomers] = React.useState<CustomerOption[]>(() =>
     isDemoMode()
       ? [
@@ -484,11 +502,17 @@ export function CheckoutPosContent({
   const handleClearCart = () => {
     clearCart(activeMode);
     clientReceiptIdRef.current = null;
+    setWalkInCustomerName("");
+    rollNextRandomCustomer();
   };
 
   const enqueueOfflineCheckout = async (clientReceiptId: string, payload: CheckoutCommitPayload) => {
     const selectedCust = customers.find((c) => c.customer_id === selectedCustomerId);
     const estSubtotal = cartItems.reduce((acc, it) => acc + it.line_total_paise, 0);
+    const resolvedCustomerName =
+      paymentMode === "udhaar"
+        ? selectedCust?.name
+        : payload.customer_name || undefined;
 
     await savePendingReceipt({
       receipt_id: clientReceiptId,
@@ -500,7 +524,7 @@ export function CheckoutPosContent({
       track,
       payment_mode: paymentMode,
       customer_id: payload.customer_id,
-      customer_name: selectedCust?.name,
+      customer_name: resolvedCustomerName,
       items: payload.items,
       subtotal_paise: estSubtotal,
       gst_paise: 0,
@@ -530,6 +554,8 @@ export function CheckoutPosContent({
     await refreshPendingCount();
     clearCart(activeMode);
     clientReceiptIdRef.current = null;
+    setWalkInCustomerName("");
+    rollNextRandomCustomer();
 
     const localReceipt: CheckoutReceiptResponse = {
       receipt_id: clientReceiptId,
@@ -538,7 +564,7 @@ export function CheckoutPosContent({
       mode: activeMode,
       track: (track as string) === "kaccha_ledger" ? "estimate" : track,
       payment_mode: paymentMode,
-      customer_name: selectedCust?.name || (paymentMode === "udhaar" ? "Khata Customer" : null),
+      customer_name: resolvedCustomerName || (paymentMode === "udhaar" ? "Khata Customer" : null),
       items: cartItems.map((it) => ({
         sku_id: it.sku_id,
         sku_name: it.sku_name,
@@ -620,6 +646,13 @@ export function CheckoutPosContent({
       ...(it.batch_no ? { batch_no: it.batch_no } : {}),
     }));
 
+    const activeRandom = randomCustomer ?? pickRandomIndianName();
+    const trimmedWalkIn = walkInCustomerName.trim();
+    const resolvedNonUdhaarName =
+      customerNameMode === "manual" && trimmedWalkIn.length > 0
+        ? trimmedWalkIn
+        : activeRandom.formattedNameWithId;
+
     const payload: CheckoutCommitPayload = {
       mode: activeMode,
       payment_mode: paymentMode,
@@ -627,7 +660,7 @@ export function CheckoutPosContent({
       client_receipt_id: clientReceiptId,
       ...(paymentMode === "udhaar" && selectedCustomerId
         ? { customer_id: selectedCustomerId }
-        : {}),
+        : { customer_name: resolvedNonUdhaarName }),
       items: mappedItems,
     };
 
@@ -652,6 +685,8 @@ export function CheckoutPosContent({
       setLastReceipt(receipt);
       clearCart(activeMode);
       clientReceiptIdRef.current = null;
+      setWalkInCustomerName("");
+      rollNextRandomCustomer();
 
       // Hybrid model: asynchronously update local Dexie stock & customer balance to match server
       void (async () => {
@@ -837,6 +872,11 @@ export function CheckoutPosContent({
           customers={customers}
           selectedCustomerId={selectedCustomerId}
           onSelectCustomerId={setSelectedCustomerId}
+          customerNameMode={customerNameMode}
+          onChangeCustomerNameMode={setCustomerNameMode}
+          walkInCustomerName={walkInCustomerName}
+          onChangeWalkInCustomerName={setWalkInCustomerName}
+          randomCustomer={randomCustomer}
           paymentMode={paymentMode}
           track={track}
           onSelectTrack={setTrack}
@@ -898,6 +938,8 @@ export function CheckoutPosContent({
             drugLicenseNo={storeProfile?.drug_license_no}
             bisId={storeProfile?.bis_id}
             customerName={lastReceipt.customer_name || "Walk-in Customer"}
+            paymentMode={lastReceipt.payment_mode}
+            gstPaise={lastReceipt.gst_paise}
             items={(lastReceipt.items || []).map((it: any) => ({
               name: it.sku_name || it.name || it.sku_id,
               hsn: it.hsn,

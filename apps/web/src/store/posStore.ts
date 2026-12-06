@@ -3,7 +3,7 @@ import { getPendingCount, type PaymentMode, type StoreMode } from "@/lib/dexieDb
 import { getInitialCartsByMode, type CartItem } from "@/lib/demoFixtures";
 
 export type { CartItem, PaymentMode, StoreMode };
-export type NavTab = "pos" | "stock" | "radar" | "ledger";
+export type NavTab = "pos" | "stock" | "radar" | "bills" | "ledger";
 
 export interface ToastItem {
   id: string;

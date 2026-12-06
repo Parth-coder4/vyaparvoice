@@ -69,10 +69,18 @@ class CheckoutCommitRequest(BaseModel):
     payment_mode: PaymentMode
     track: ReceiptTrack = "gst_pakka"
     customer_id: Optional[str] = None
-    customer_name: Optional[str] = None
+    customer_name: Optional[str] = Field(default=None, max_length=120)
     create_customer: bool = False
     client_receipt_id: Optional[str] = Field(default=None, max_length=128)
     items: List[CheckoutItemRequest] = Field(default_factory=list, max_length=200)
+
+    @field_validator("customer_name", mode="before")
+    @classmethod
+    def normalize_customer_name(cls, v: Any) -> Optional[str]:
+        if isinstance(v, str):
+            stripped = v.strip()
+            return stripped if stripped else None
+        return v
 
     @field_validator("client_receipt_id", mode="before")
     @classmethod
@@ -324,7 +332,12 @@ class LedgerService:
                 existing_row = await existing_cur.fetchone()
                 if existing_row:
                     await self.db.rollback()
-                    cust_name = existing_row["khata_customer_name"]
+                    row_cust_name = (
+                        existing_row["customer_name"]
+                        if "customer_name" in existing_row.keys()
+                        else None
+                    )
+                    cust_name = existing_row["khata_customer_name"] or row_cust_name
                     if cust_name is None and existing_row["ledger_payload_json"]:
                         try:
                             cust_name = json.loads(existing_row["ledger_payload_json"]).get("customer_name")
@@ -636,7 +649,11 @@ class LedgerService:
                     )
                 else:
                     customer_id = None
-                    customer_name = req.customer_name
+                    customer_name = (
+                        req.customer_name.strip()
+                        if req.customer_name and req.customer_name.strip()
+                        else None
+                    )
                     prev_due_paise = 0
                     new_due_paise = 0
 
@@ -710,10 +727,10 @@ class LedgerService:
             await self.db.execute(
                 """
                 INSERT INTO receipts (
-                    id, store_id, client_receipt_id, mode, customer_id, payment_mode, track,
+                    id, store_id, client_receipt_id, mode, customer_id, customer_name, payment_mode, track,
                     items_json, subtotal_paise, gst_paise, total_paise,
                     prev_due_paise, new_due_paise, ledger_event_id, event_hash, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     receipt_id,
@@ -721,6 +738,7 @@ class LedgerService:
                     req.client_receipt_id,
                     req.mode,
                     customer_id,
+                    customer_name,
                     req.payment_mode,
                     req.track,
                     items_json_str,

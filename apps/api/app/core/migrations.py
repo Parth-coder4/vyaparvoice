@@ -30,6 +30,7 @@ COLUMN_MIGRATIONS: Dict[str, List[Tuple[str, str]]] = {
     ],
     "receipts": [
         ("client_receipt_id", "TEXT"),
+        ("customer_name", "TEXT"),
     ],
     "sync_outbox": [
         ("next_attempt_at", "TEXT"),
@@ -41,6 +42,7 @@ COLUMN_MIGRATIONS: Dict[str, List[Tuple[str, str]]] = {
 
 POST_COLUMN_INDEX_DDL: Tuple[str, ...] = (
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_client_receipt_id ON receipts(store_id, client_receipt_id) WHERE client_receipt_id IS NOT NULL;",
+    "CREATE INDEX IF NOT EXISTS idx_receipts_store_created_id ON receipts(store_id, created_at DESC, id DESC);",
     "CREATE INDEX IF NOT EXISTS idx_sync_outbox_status_next_attempt ON sync_outbox(status, next_attempt_at);",
 )
 

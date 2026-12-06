@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS receipts (
     client_receipt_id TEXT,
     mode TEXT NOT NULL,
     customer_id TEXT,
+    customer_name TEXT,
     payment_mode TEXT NOT NULL,
     track TEXT NOT NULL,
     items_json TEXT NOT NULL,
@@ -167,6 +168,7 @@ CREATE INDEX IF NOT EXISTS idx_sku_batches_sku_id ON sku_batches(sku_id);
 CREATE INDEX IF NOT EXISTS idx_sku_batches_expiry ON sku_batches(expiry_date);
 CREATE INDEX IF NOT EXISTS idx_khata_customers_store ON khata_customers(store_id);
 CREATE INDEX IF NOT EXISTS idx_receipts_store ON receipts(store_id);
+CREATE INDEX IF NOT EXISTS idx_receipts_store_created_id ON receipts(store_id, created_at DESC, id DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_receipts_client_receipt_id ON receipts(store_id, client_receipt_id) WHERE client_receipt_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_ledger_events_store ON ledger_events(store_id);
 CREATE INDEX IF NOT EXISTS idx_sync_outbox_status ON sync_outbox(status);

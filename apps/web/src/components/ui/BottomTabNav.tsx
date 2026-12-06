@@ -77,6 +77,27 @@ const TABS: TabItem[] = [
     ),
   },
   {
+    id: "bills",
+    label: "Bills",
+    href: "/bills",
+    icon: (active) => (
+      <svg
+        className={cn("w-5 h-5", active ? "text-primary" : "text-text/60")}
+        fill="none"
+        stroke="currentColor"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={active ? 2.5 : 2}
+          d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"
+        />
+      </svg>
+    ),
+  },
+  {
     id: "ledger",
     label: "Udhaar Ledger",
     href: "/ledger",
@@ -109,7 +130,7 @@ export function BottomTabNav({
   activeTab: propTab,
   className,
   onTabChange,
-}: BottomTabNavProps = {}) {
+}: BottomTabNavProps) {
   const storeTab = usePosStore((state) => state.activeTab);
   const activeTab = propTab ?? storeTab;
   const setActiveTab = usePosStore((state) => state.setActiveTab);
@@ -126,7 +147,7 @@ export function BottomTabNav({
       // CRITICAL layout contract (NFR3): BottomTabNav is fixed bottom-0 h-16
       className={cn(
         "fixed bottom-0 left-0 right-0 h-16 z-40 bg-surface border-t border-text/10",
-        "flex items-center justify-around px-2 select-none",
+        "flex items-center justify-around px-1 sm:px-2 select-none",
         className
       )}
     >
@@ -142,7 +163,7 @@ export function BottomTabNav({
             onClick={() => handleTabClick(tab.id)}
             // Minimum 44x44px touch target (NFR3)
             className={cn(
-              "min-h-[44px] min-w-[44px] flex flex-col items-center justify-center px-2 py-1 rounded-md",
+              "min-h-[44px] min-w-[44px] flex flex-col items-center justify-center px-1 sm:px-2 py-1 rounded-md",
               "cursor-pointer transition-all duration-base font-base",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
               isActive
@@ -151,7 +172,7 @@ export function BottomTabNav({
             )}
           >
             {tab.icon(isActive)}
-            <span className="text-[11px] leading-tight mt-0.5 whitespace-nowrap">
+            <span className="text-[10px] sm:text-[11px] leading-tight mt-0.5 whitespace-nowrap">
               {tab.label}
             </span>
           </Link>

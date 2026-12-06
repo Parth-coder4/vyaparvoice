@@ -8,9 +8,11 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { usePosStore, type StoreMode } from "@/store/posStore";
 import type { CartItem } from "@/lib/demoFixtures";
 import type { PaymentMode, ReceiptTrack } from "@/lib/dexieDb";
+import { pickRandomIndianName, type GeneratedIndianCustomer } from "@/data/indianNames";
 import { cn } from "@/lib/utils";
 
 export type { CartItem };
+export type CustomerNameMode = "manual" | "random";
 
 export interface CustomerOption {
   customer_id: string;
@@ -26,6 +28,11 @@ export interface CheckoutCartProps {
   selectedCustomerId?: string;
   onSelectCustomerId?: (customerId: string | undefined) => void;
   customerName?: string;
+  customerNameMode?: CustomerNameMode;
+  onChangeCustomerNameMode?: (mode: CustomerNameMode) => void;
+  walkInCustomerName?: string;
+  onChangeWalkInCustomerName?: (name: string) => void;
+  randomCustomer?: GeneratedIndianCustomer | null;
   previousDuePaise?: number;
   paymentMode?: PaymentMode;
   track?: ReceiptTrack;
@@ -46,6 +53,11 @@ export function CheckoutCart({
   selectedCustomerId,
   onSelectCustomerId,
   customerName,
+  customerNameMode: propCustomerNameMode,
+  onChangeCustomerNameMode,
+  walkInCustomerName: propWalkInCustomerName,
+  onChangeWalkInCustomerName,
+  randomCustomer: propRandomCustomer,
   previousDuePaise = 0,
   paymentMode = "cash",
   track = "gst_pakka",
@@ -63,6 +75,29 @@ export function CheckoutCart({
   // Companion CONFIRM_UNDO state
   const [itemToUndo, setItemToUndo] = React.useState<CartItem | null>(null);
   const [showClearConfirm, setShowClearConfirm] = React.useState<boolean>(false);
+
+  // Customer name mode ("random" by default, "manual" when toggled on) for non-Udhaar walk-in bills
+  const [internalNameMode, setInternalNameMode] = React.useState<CustomerNameMode>("random");
+  const [manualDraft, setManualDraft] = React.useState<string>("");
+  const [internalRandomCustomer, setInternalRandomCustomer] =
+    React.useState<GeneratedIndianCustomer | null>(null);
+
+  React.useEffect(() => {
+    if (propRandomCustomer === undefined && internalRandomCustomer === null) {
+      setInternalRandomCustomer(pickRandomIndianName());
+    }
+  }, [propRandomCustomer, internalRandomCustomer]);
+
+  const effectiveNameMode = propCustomerNameMode ?? internalNameMode;
+  const effectiveManualValue =
+    propWalkInCustomerName !== undefined ? propWalkInCustomerName : manualDraft;
+
+  const activeRandomDisplay = propRandomCustomer ?? internalRandomCustomer;
+
+  const handleSelectNameMode = (nextMode: CustomerNameMode) => {
+    setInternalNameMode(nextMode);
+    onChangeCustomerNameMode?.(nextMode);
+  };
 
   const selectedCustomer = customers.find((c) => c.customer_id === selectedCustomerId);
   const displayCustomerName = selectedCustomer?.name ?? customerName ?? "";
@@ -446,6 +481,100 @@ export function CheckoutCart({
             <span>Calculated by server on commit</span>
           </div>
         </div>
+
+        {/* Customer Name Mode Toggle at Confirm Bill (Cash / UPI walk-in only; Udhaar uses Khata customer) */}
+        {paymentMode !== "udhaar" && (
+          <div
+            data-testid="walkin-customer-section"
+            className="mt-3 pt-3 border-t border-text/10 flex flex-col gap-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-xs font-semibold text-text/70 uppercase">
+                Customer Name
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Customer name mode"
+                className="inline-flex rounded-md bg-background p-0.5 border border-text/10"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={effectiveNameMode === "random"}
+                  data-testid="btn-customer-mode-random"
+                  onClick={() => handleSelectNameMode("random")}
+                  className={cn(
+                    "min-h-[36px] px-2.5 py-1 rounded text-xs font-mono font-bold transition-colors cursor-pointer",
+                    effectiveNameMode === "random"
+                      ? "bg-secondary text-surface"
+                      : "text-text/70 hover:text-text"
+                  )}
+                >
+                  Random Indian name
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={effectiveNameMode === "manual"}
+                  data-testid="btn-customer-mode-manual"
+                  onClick={() => handleSelectNameMode("manual")}
+                  className={cn(
+                    "min-h-[36px] px-2.5 py-1 rounded text-xs font-mono font-bold transition-colors cursor-pointer",
+                    effectiveNameMode === "manual"
+                      ? "bg-primary text-surface"
+                      : "text-text/70 hover:text-text"
+                  )}
+                >
+                  Manual name
+                </button>
+              </div>
+            </div>
+
+            {effectiveNameMode === "manual" ? (
+              <div className="flex flex-col gap-1">
+                <input
+                  type="text"
+                  value={effectiveManualValue}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setManualDraft(val);
+                    onChangeWalkInCustomerName?.(val);
+                  }}
+                  placeholder="Optional customer name (blank uses random)"
+                  aria-label="Manual customer name"
+                  data-testid="input-walkin-customer-name"
+                  maxLength={120}
+                  className="w-full min-h-[44px] px-3 py-2 rounded-md bg-background border border-text/20 font-mono text-xs sm:text-sm text-text placeholder:text-text/40 focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+                {!effectiveManualValue.trim() && activeRandomDisplay && (
+                  <span className="font-mono text-[11px] text-text/60">
+                    {`If left empty, uses ${activeRandomDisplay.fullName} (${activeRandomDisplay.customerId})`}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 p-2.5 rounded-md bg-background border border-text/15">
+                <div className="min-w-0 flex-1">
+                  <span
+                    data-testid="random-customer-name"
+                    className="block text-sm font-bold text-text truncate"
+                  >
+                    {activeRandomDisplay?.fullName || "Generating..."}
+                  </span>
+                  <span
+                    data-testid="random-customer-id"
+                    className="inline-block font-mono text-[11px] font-bold text-secondary"
+                  >
+                    {activeRandomDisplay?.customerId || "CUST------"}
+                  </span>
+                </div>
+                <span className="font-mono text-[10px] text-text/60 shrink-0">
+                  Auto-refreshes
+                </span>
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="pt-4">
           <Button
