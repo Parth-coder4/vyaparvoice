@@ -4,8 +4,8 @@ import * as React from "react";
 import { TopStatusBar } from "@/components/ui/TopStatusBar";
 import { BottomTabNav } from "@/components/ui/BottomTabNav";
 import { ToastHost } from "@/components/ui/ToastHost";
-import { KhataList, type KhataCustomerItem, DEFAULT_KHATA_CUSTOMERS } from "@/components/ledger/KhataList";
-import { HashAuditAccordion, type LedgerEventItem, type OutboxStatus, DEFAULT_LEDGER_EVENTS } from "@/components/ledger/HashAuditAccordion";
+import { KhataList, type KhataCustomerItem } from "@/components/ledger/KhataList";
+import { HashAuditAccordion, type LedgerEventItem, type OutboxStatus } from "@/components/ledger/HashAuditAccordion";
 import { ThermalReceiptCard } from "@/components/ledger/ThermalReceiptCard";
 import { ExportPrintControls } from "@/components/ledger/ExportPrintControls";
 import { usePosStore } from "@/store/posStore";
@@ -20,13 +20,12 @@ import {
 } from "@/lib/dexieDb";
 
 export default function UdhaarLedgerPage() {
-  const [customers, setCustomers] = React.useState<KhataCustomerItem[]>(DEFAULT_KHATA_CUSTOMERS);
-  const [events, setEvents] = React.useState<LedgerEventItem[]>(DEFAULT_LEDGER_EVENTS);
+  const [customers, setCustomers] = React.useState<KhataCustomerItem[]>([]);
+  const [events, setEvents] = React.useState<LedgerEventItem[]>([]);
   const [outboxStatus, setOutboxStatus] = React.useState<OutboxStatus>({
     pending_count: 0,
-    synced_count: 3,
+    synced_count: 0,
     failed_count: 0,
-    last_run_at: "23 Nov 2026 11:45 AM",
   });
 
   const addToast = usePosStore((state) => state.addToast);
@@ -36,14 +35,11 @@ export default function UdhaarLedgerPage() {
     let isMounted = true;
 
     async function loadData() {
-      // 1. Load cached customers from local Dexie first for instant offline readiness
+      // 1. Load cached customers from local Dexie (no hardcoded demo seeding)
       try {
         const cached = await getCachedCustomers();
-        if (isMounted && cached && cached.length > 0) {
+        if (isMounted && Array.isArray(cached) && cached.length > 0) {
           setCustomers(cached as unknown as KhataCustomerItem[]);
-        } else {
-          // Initialize local Dexie with default seed customers so offline is never empty
-          await cacheCustomers(DEFAULT_KHATA_CUSTOMERS as any);
         }
       } catch {
         // Dexie initialization fallback
@@ -55,7 +51,7 @@ export default function UdhaarLedgerPage() {
           customers: KhataCustomerItem[];
           total_receivable_paise: number;
         }>("/api/v1/khata/customers");
-        if (isMounted && custRes.data && custRes.data.customers && custRes.data.customers.length > 0) {
+        if (isMounted && custRes.data && Array.isArray(custRes.data.customers)) {
           setCustomers(custRes.data.customers);
           await cacheCustomers(custRes.data.customers as any);
         }
@@ -69,7 +65,7 @@ export default function UdhaarLedgerPage() {
           events: LedgerEventItem[];
           chain_valid: boolean;
         }>("/api/v1/ledger/events?limit=50&verify_chain=true");
-        if (isMounted && evtRes.data && evtRes.data.events && evtRes.data.events.length > 0) {
+        if (isMounted && evtRes.data && Array.isArray(evtRes.data.events)) {
           setEvents(evtRes.data.events);
         }
       } catch {
@@ -275,14 +271,16 @@ export default function UdhaarLedgerPage() {
           />
         </section>
 
-        {/* Section 3: Serrated Thermal Receipt Card (E15, Dual-Track, Reconciled Raju Sharma) */}
-        <section aria-label="Printable Thermal Receipt">
-          <ThermalReceiptCard
-            customerName="Raju Sharma"
-            onWhatsAppBill={handleWhatsAppBill}
-            onBluetoothPrint={handleBluetoothPrint}
-          />
-        </section>
+        {/* Section 3: Serrated Thermal Receipt Card (only shown when live receipts/customers exist) */}
+        {customers.length > 0 && (
+          <section aria-label="Printable Thermal Receipt">
+            <ThermalReceiptCard
+              customerName={customers[0].name}
+              onWhatsAppBill={handleWhatsAppBill}
+              onBluetoothPrint={handleBluetoothPrint}
+            />
+          </section>
+        )}
 
         {/* Section 4: Drop-in Non-Floating Export & Print Controls (FEAT-6, EXPORT_IMPORT) */}
         <section aria-label="Export and Print Controls">

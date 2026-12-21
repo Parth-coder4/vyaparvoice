@@ -68,6 +68,9 @@ export default function StockIntakePage() {
     transcript: liveVoiceTranscript,
     toggleListening: toggleVoiceListening,
     error: voiceError,
+    rmsLevel,
+    audioStatus,
+    engineMode,
   } = useVoiceOrb({
     mode: activeMode,
     onParsed: (res) => {
@@ -194,8 +197,8 @@ export default function StockIntakePage() {
         />
       </header>
 
-      {/* Main Content Area with pb-40 clearance above Voice Orb dock and bottom nav */}
-      <main className="flex-1 flex flex-col relative w-full pt-20 pb-40 px-3 sm:px-6 max-w-lg mx-auto">
+      {/* Main Content Area with pb-44 clearance above Voice Orb dock and bottom nav */}
+      <main className="flex-1 flex flex-col relative w-full pt-20 pb-44 px-3 sm:px-6 max-w-lg mx-auto">
         <div className="flex flex-col w-full space-y-4">
           {offlineMode && (
             <div
@@ -221,7 +224,7 @@ export default function StockIntakePage() {
                 aria-selected={intakeMode === "voice"}
                 onClick={() => setIntakeMode("voice")}
                 className={cn(
-                  "flex-1 py-2 px-1 rounded-lg flex items-center justify-center gap-1 transition-all min-h-[38px]",
+                  "flex-1 py-2 px-1 rounded-lg flex items-center justify-center gap-1 transition-all min-h-[44px] min-w-[44px]",
                   intakeMode === "voice"
                     ? "bg-surface-container-lowest text-primary shadow-sm font-bold"
                     : "text-on-surface-variant hover:text-on-surface font-medium"
@@ -245,7 +248,7 @@ export default function StockIntakePage() {
                 aria-selected={intakeMode === "ocr"}
                 onClick={() => setIntakeMode("ocr")}
                 className={cn(
-                  "flex-1 py-2 px-1 rounded-lg flex items-center justify-center gap-1 transition-all min-h-[38px]",
+                  "flex-1 py-2 px-1 rounded-lg flex items-center justify-center gap-1 transition-all min-h-[44px] min-w-[44px]",
                   intakeMode === "ocr"
                     ? "bg-surface-container-lowest text-primary shadow-sm font-bold"
                     : "text-on-surface-variant hover:text-on-surface font-medium"
@@ -269,7 +272,7 @@ export default function StockIntakePage() {
                 aria-selected={intakeMode === "barcode"}
                 onClick={() => setIntakeMode("barcode")}
                 className={cn(
-                  "flex-1 py-2 px-1 rounded-lg flex items-center justify-center gap-1 transition-all min-h-[38px]",
+                  "flex-1 py-2 px-1 rounded-lg flex items-center justify-center gap-1 transition-all min-h-[44px] min-w-[44px]",
                   intakeMode === "barcode"
                     ? "bg-surface-container-lowest text-primary shadow-sm font-bold"
                     : "text-on-surface-variant hover:text-on-surface font-medium"
@@ -293,7 +296,7 @@ export default function StockIntakePage() {
               id="btn-open-manual-stock"
               aria-label="Open manual stock entry sheet"
               onClick={() => setIsManualSheetOpen(true)}
-              className="h-10 px-3 rounded-xl border border-primary/40 bg-surface-container-lowest text-primary hover:bg-primary hover:text-white font-label-caps text-label-caps font-bold flex items-center gap-1 shadow-sm transition-all shrink-0 whitespace-nowrap min-h-[40px]"
+              className="min-h-[44px] min-w-[44px] px-3 rounded-xl border border-primary/40 bg-surface-container-lowest text-primary hover:bg-primary hover:text-white font-label-caps text-label-caps font-bold flex items-center gap-1 shadow-sm transition-all shrink-0 whitespace-nowrap"
             >
               <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
@@ -374,21 +377,21 @@ export default function StockIntakePage() {
                     <button
                       type="button"
                       onClick={() => setVoiceRestockTranscript("Augmentin 625 Duo 5 strip restock karo")}
-                      className="px-2.5 py-1 rounded-full bg-surface-container text-on-surface hover:bg-secondary-container/40 font-label-caps text-[10px] font-semibold transition-colors"
+                      className="min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-full bg-surface-container text-on-surface hover:bg-secondary-container/40 font-label-caps text-[10px] font-semibold transition-colors"
                     >
                       Augmentin 5 Strip
                     </button>
                     <button
                       type="button"
                       onClick={() => setVoiceRestockTranscript("Sarso Tel 1L 2 peti inward karo")}
-                      className="px-2.5 py-1 rounded-full bg-surface-container text-on-surface hover:bg-secondary-container/40 font-label-caps text-[10px] font-semibold transition-colors"
+                      className="min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-full bg-surface-container text-on-surface hover:bg-secondary-container/40 font-label-caps text-[10px] font-semibold transition-colors"
                     >
                       Sarso Tel 2 Peti
                     </button>
                     <button
                       type="button"
                       onClick={() => setVoiceRestockTranscript("Havells 16A MCB 10 pcs add karo")}
-                      className="px-2.5 py-1 rounded-full bg-surface-container text-on-surface hover:bg-secondary-container/40 font-label-caps text-[10px] font-semibold transition-colors"
+                      className="min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-full bg-surface-container text-on-surface hover:bg-secondary-container/40 font-label-caps text-[10px] font-semibold transition-colors"
                     >
                       Havells 16A MCB 10 pcs
                     </button>
@@ -432,6 +435,9 @@ export default function StockIntakePage() {
         isProcessing={isVoiceProcessing}
         transcript={liveVoiceTranscript}
         error={voiceError}
+        rmsLevel={rmsLevel}
+        audioStatus={audioStatus}
+        engineMode={engineMode}
         onToggleListening={toggleVoiceListening}
         onChipClick={(chip) => {
           setVoiceRestockTranscript(`${chip} restock karo`);

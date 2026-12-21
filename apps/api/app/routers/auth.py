@@ -1,17 +1,26 @@
-from typing import Optional
-import aiosqlite
+from typing import Any, Optional
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from apps.api.app.core.database import get_db
 from apps.api.app.core.errors import VyaparAppException
+from apps.api.app.core.security import (
+    CurrentShop,
+    get_authenticated_shop,
+    get_current_shop,
+)
 from apps.api.app.services.auth_service import (
     AuthService,
     AuthVerifyRequest,
     AuthSessionResponse,
     OtpSendRequest,
     OtpSendResponse,
+    PinVerifyRequest,
+    PinVerifyResponse,
+    ShopOnboardingRequest,
+    ShopProfileResponse,
     StoreProfile,
+    StoreRegisterRequest,
     StoreSetupRequest,
     verify_token,
     verify_session_token,
@@ -54,6 +63,62 @@ async def get_current_store_id(
     return store_id
 
 
+@router.get(
+    "/api/v1/auth/me",
+    response_model=ShopProfileResponse,
+    summary="Get authenticated shop profile (auto-provisions on first Supabase login)",
+)
+async def get_auth_me(
+    current_shop: CurrentShop = Depends(get_authenticated_shop),
+    db: Any = Depends(get_db),
+) -> ShopProfileResponse:
+    """
+    Returns the authenticated shop profile (`id`, `email`, `full_name`, `avatar_url`,
+    `shop_name`, `shop_phone`, `store_mode`, `onboarding_completed`, `has_pin`).
+    Requires a valid Bearer token (401 when unauthenticated).
+    """
+    service = AuthService(db)
+    return await service.get_shop_me(current_shop.id)
+
+
+@router.post(
+    "/api/v1/auth/onboarding",
+    response_model=ShopProfileResponse,
+    summary="Complete shop onboarding with name, mode, optional PIN and optional sample catalog",
+)
+async def complete_shop_onboarding(
+    req: ShopOnboardingRequest,
+    current_shop: CurrentShop = Depends(get_authenticated_shop),
+    db: Any = Depends(get_db),
+) -> ShopProfileResponse:
+    """
+    Updates shop profile (`shop_name`, `store_mode`, optional `shop_phone`,
+    optional PBKDF2-hashed 4-digit `shop_pin`), sets `onboarding_completed = True`,
+    and optionally seeds starter SKUs scoped strictly to this shop when
+    `seed_sample_catalog=True`.
+    """
+    service = AuthService(db)
+    return await service.complete_onboarding(current_shop.id, req)
+
+
+@router.post(
+    "/api/v1/auth/pin/verify",
+    response_model=PinVerifyResponse,
+    summary="Verify 4-digit shop counter lock PIN (constant-time PBKDF2)",
+)
+async def verify_shop_pin(
+    req: PinVerifyRequest,
+    current_shop: CurrentShop = Depends(get_authenticated_shop),
+    db: Any = Depends(get_db),
+) -> PinVerifyResponse:
+    """
+    Constant-time verification via `hmac.compare_digest` for counter lock/unlock.
+    Returns 200 on match, 401 on wrong or unconfigured PIN.
+    """
+    service = AuthService(db)
+    return await service.verify_shop_pin(current_shop.id, req.pin)
+
+
 @router.post(
     "/api/v1/auth/otp/send",
     response_model=OtpSendResponse,
@@ -62,7 +127,7 @@ async def get_current_store_id(
 async def send_otp(
     req: OtpSendRequest,
     request: Request,
-    db: aiosqlite.Connection = Depends(get_db),
+    db: Any = Depends(get_db),
 ) -> OtpSendResponse:
     """
     E1: POST /api/v1/auth/otp/send
@@ -82,7 +147,7 @@ async def send_otp(
 async def verify_auth(
     req: AuthVerifyRequest,
     request: Request,
-    db: aiosqlite.Connection = Depends(get_db),
+    db: Any = Depends(get_db),
 ) -> AuthSessionResponse:
     """
     E2: POST /api/v1/auth/verify
@@ -96,12 +161,32 @@ async def verify_auth(
 
 
 @router.post(
+    "/api/v1/auth/register",
+    response_model=AuthSessionResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register a new isolated store account with Mobile Number + 4-Digit PIN",
+)
+async def register_store_account(
+    req: StoreRegisterRequest,
+    request: Request,
+    db: Any = Depends(get_db),
+) -> AuthSessionResponse:
+    """
+    Public endpoint creating a brand-new isolated store account keyed by owner_phone
+    with a salted scrypt PIN hash and store_id-scoped JWT bearer session token.
+    """
+    client_ip = get_client_ip(request)
+    service = AuthService(db)
+    return await service.register_store(req, ip=client_ip)
+
+
+@router.post(
     "/api/v1/auth/logout",
     summary="E5: Logout and revoke active session tokens",
 )
 async def logout(
     store_id: str = Depends(get_current_store_id),
-    db: aiosqlite.Connection = Depends(get_db),
+    db: Any = Depends(get_db),
 ):
     """
     E5: POST /api/v1/auth/logout
@@ -121,7 +206,7 @@ async def logout(
 async def setup_store(
     req: StoreSetupRequest,
     store_id: str = Depends(get_current_store_id),
-    db: aiosqlite.Connection = Depends(get_db),
+    db: Any = Depends(get_db),
 ) -> StoreProfile:
     """
     E3: POST /api/v1/store/setup
@@ -139,7 +224,7 @@ async def setup_store(
 )
 async def get_store_profile(
     store_id: str = Depends(get_current_store_id),
-    db: aiosqlite.Connection = Depends(get_db),
+    db: Any = Depends(get_db),
 ) -> StoreProfile:
     """
     E4: GET /api/v1/store/profile

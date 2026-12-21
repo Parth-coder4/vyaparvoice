@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from apps.api.app.core.config import settings
 from apps.api.app.core.database import init_sqlite_sync_conn
 from apps.api.app.core.errors import VyaparAppException
+from apps.api.app.core.security import hash_pin_pbkdf2, verify_pin_pbkdf2
 
 logger = logging.getLogger("vyaparvoice_api.auth")
 
@@ -141,6 +142,13 @@ def normalize_phone(phone: str) -> str:
     return digits if digits else phone.strip()
 
 
+def derive_store_id_from_phone(phone: str) -> str:
+    """Deterministically derive a collision-resistant store_id from a normalized phone."""
+    norm = normalize_phone(phone)
+    digest = hashlib.sha256(f"store:{norm}".encode("utf-8")).hexdigest()[:10].upper()
+    return f"STORE-{digest}"
+
+
 def generate_otp() -> str:
     """Generates cryptographically random 6-digit OTP."""
     return str(secrets.randbelow(900000) + 100000)
@@ -181,6 +189,10 @@ def verify_pin_code(code: str, stored_hash: str) -> Tuple[bool, bool]:
     """
     if not stored_hash:
         return False, False
+
+    # Check for PBKDF2-HMAC-SHA256 format
+    if stored_hash.startswith("pbkdf2_sha256$"):
+        return verify_pin_pbkdf2(code, stored_hash), False
 
     # Check for scrypt format
     if stored_hash.startswith("scrypt$v=1$"):
@@ -288,13 +300,24 @@ def verify_token(token: str, db: Optional[Any] = None) -> TokenPayload:
     try:
         if db is not None and isinstance(db, sqlite3.Connection):
             conn = db
+            cur = conn.cursor()
+            cur.execute("SELECT id, token_version FROM stores WHERE id = ?", (store_id,))
+            row = cur.fetchone()
         else:
-            conn = init_sqlite_sync_conn()
-            should_close = True
+            from apps.api.app.core.db import get_db_conn, is_postgres
+            if is_postgres():
+                with get_db_conn() as pg_conn:
+                    row = pg_conn.execute(
+                        "SELECT id, token_version FROM stores WHERE id = ?",
+                        (store_id,),
+                    ).fetchone()
+            else:
+                conn = init_sqlite_sync_conn()
+                should_close = True
+                cur = conn.cursor()
+                cur.execute("SELECT id, token_version FROM stores WHERE id = ?", (store_id,))
+                row = cur.fetchone()
 
-        cur = conn.cursor()
-        cur.execute("SELECT id, token_version FROM stores WHERE id = ?", (store_id,))
-        row = cur.fetchone()
         if not row:
             raise VyaparAppException(
                 code="UNAUTHORIZED",
@@ -341,6 +364,15 @@ class AuthVerifyRequest(BaseModel):
     device_key: Optional[str] = Field(default=DEFAULT_DEVICE_KEY)
 
 
+class StoreRegisterRequest(BaseModel):
+    phone: str = Field(..., description="10-digit mobile number for the new account")
+    shop_name: str = Field(..., min_length=1, max_length=120)
+    city: str = Field(..., min_length=1, max_length=80)
+    primary_mode: str = Field(default="kirana")
+    pin: str = Field(..., description="4-digit offline security PIN")
+    device_key: Optional[str] = Field(default=DEFAULT_DEVICE_KEY)
+
+
 class AuthSessionResponse(BaseModel):
     token: str
     store_id: str
@@ -375,6 +407,41 @@ class StoreProfile(BaseModel):
     bis_id: str
     bt_printer_enabled: bool
     bt_scale_enabled: bool
+
+
+# --- Supabase Multi-Tenant Shop Models ---
+
+class ShopProfileResponse(BaseModel):
+    """Profile payload returned by `/api/v1/auth/me` and `/api/v1/auth/onboarding`."""
+    id: str
+    email: str
+    full_name: Optional[str] = None
+    avatar_url: Optional[str] = None
+    shop_name: Optional[str] = None
+    shop_phone: Optional[str] = None
+    store_mode: str = "kirana"
+    onboarding_completed: bool = False
+    has_pin: bool = False
+
+
+class ShopOnboardingRequest(BaseModel):
+    """Request payload for `POST /api/v1/auth/onboarding`."""
+    shop_name: str = Field(..., description="Display name of the shop (required, non-empty)")
+    store_mode: str = Field(..., description="Primary trade mode: kirana | medical | electrical")
+    shop_phone: Optional[str] = Field(default=None, description="Optional contact phone number")
+    shop_pin: Optional[str] = Field(default=None, description="Optional 4-digit counter lock PIN")
+    seed_sample_catalog: bool = Field(default=False, description="Seed starter SKUs strictly for this shop")
+
+
+class PinVerifyRequest(BaseModel):
+    """Request payload for `POST /api/v1/auth/pin/verify`."""
+    pin: str = Field(..., description="4-digit shop counter lock PIN")
+
+
+class PinVerifyResponse(BaseModel):
+    """Response payload for `POST /api/v1/auth/pin/verify`."""
+    verified: bool = True
+    shop_id: str
 
 
 # --- Core AuthService ---
@@ -715,8 +782,8 @@ class AuthService:
                     await self.db.commit()
                 setup_complete = bool(shop_name and city and len(shop_name.strip()) > 0)
             else:
-                # Placeholder store record for new shopkeeper
-                store_id = f"STORE-{phone[-4:]}"
+                # Collision-resistant store record for new shopkeeper
+                store_id = derive_store_id_from_phone(phone)
                 dev_key = req.device_key or DEFAULT_DEVICE_KEY
                 shop_name = ""
                 city = ""
@@ -731,6 +798,26 @@ class AuthService:
                     ) VALUES (?, ?, ?, ?, ?, ?, NULL, 1, ?)
                     """,
                     (store_id, "", "", phone, dev_key, active_mode, now_iso),
+                )
+                is_pg = bool(getattr(self.db, "is_postgres", False))
+                await self.db.execute(
+                    """
+                    INSERT INTO shops (
+                        id, owner_auth_id, email, shop_name, shop_phone, store_mode,
+                        onboarding_completed, created_at, updated_at
+                    ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?)
+                    ON CONFLICT (id) DO NOTHING
+                    """,
+                    (
+                        store_id,
+                        f"legacy:{store_id}",
+                        f"{store_id.lower()}@legacy.local",
+                        phone,
+                        active_mode,
+                        False if is_pg else 0,
+                        now_iso,
+                        now_iso,
+                    ),
                 )
                 await self.db.commit()
 
@@ -820,6 +907,127 @@ class AuthService:
             device_key=dev_key,
             active_mode=active_mode,
             setup_complete=setup_complete,
+        )
+
+    async def register_store(
+        self, req: StoreRegisterRequest, ip: Optional[str] = None
+    ) -> AuthSessionResponse:
+        """
+        Register a brand-new isolated store account using Mobile Number + 4-digit PIN.
+        Rejects duplicate owner_phone with HTTP 409 without exposing existing store details.
+        """
+        phone = normalize_phone(req.phone)
+        if not phone.isdigit() or len(phone) != 10:
+            raise VyaparAppException(
+                code="INVALID_PHONE",
+                message="Please enter a valid 10-digit mobile number.",
+                status_code=400,
+            )
+
+        shop_name = (req.shop_name or "").strip()
+        city = (req.city or "").strip()
+        if not shop_name or not city:
+            raise VyaparAppException(
+                code="INVALID_STORE_DETAILS",
+                message="Shop name and city are required.",
+                status_code=400,
+            )
+
+        primary_mode = (req.primary_mode or "kirana").strip().lower()
+        if primary_mode not in ("kirana", "medical", "electrical"):
+            raise VyaparAppException(
+                code="INVALID_MODE",
+                message="Primary mode must be kirana, medical, or electrical.",
+                status_code=400,
+            )
+
+        pin = (req.pin or "").strip()
+        if len(pin) != 4 or not pin.isdigit():
+            raise VyaparAppException(
+                code="INVALID_CODE_FORMAT",
+                message="PIN must be exactly 4 numeric digits.",
+                status_code=400,
+            )
+
+        async with self.db.execute(
+            "SELECT id FROM stores WHERE owner_phone = ? LIMIT 1",
+            (phone,),
+        ) as cur:
+            existing = await cur.fetchone()
+        if existing:
+            raise VyaparAppException(
+                code="PHONE_ALREADY_REGISTERED",
+                message="An account with this mobile number already exists. Please sign in with your PIN.",
+                status_code=409,
+            )
+
+        store_id = derive_store_id_from_phone(phone)
+        async with self.db.execute(
+            "SELECT id FROM stores WHERE id = ? LIMIT 1",
+            (store_id,),
+        ) as cur:
+            if await cur.fetchone():
+                store_id = f"STORE-{uuid.uuid4().hex[:10].upper()}"
+
+        dev_key = (req.device_key or "").strip() or DEFAULT_DEVICE_KEY
+        pin_hash_val = hash_pin_code(pin)
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        await self.db.execute(
+            """
+            INSERT INTO stores (
+                id, shop_name, city, owner_phone, device_key, active_mode,
+                pin_hash, gstin, fssai_no, drug_license_no, bis_id,
+                bt_printer_enabled, bt_scale_enabled, token_version, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, '', '', '', '', 0, 0, 1, ?)
+            """,
+            (store_id, shop_name, city, phone, dev_key, primary_mode, pin_hash_val, now_iso),
+        )
+        is_pg = bool(getattr(self.db, "is_postgres", False))
+        await self.db.execute(
+            """
+            INSERT INTO shops (
+                id, owner_auth_id, email, shop_name, shop_phone, store_mode,
+                pin_hash, onboarding_completed, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            (
+                store_id,
+                f"legacy:{store_id}",
+                f"{store_id.lower()}@legacy.local",
+                shop_name,
+                phone,
+                primary_mode,
+                hash_pin_pbkdf2(pin),
+                True if is_pg else 1,
+                now_iso,
+                now_iso,
+            ),
+        )
+        await self.db.commit()
+        await self._reset_auth_attempts(phone)
+
+        now_ts = int(time.time())
+        token_payload = {
+            "sub": store_id,
+            "store_id": store_id,
+            "phone": phone,
+            "device_key": dev_key,
+            "iat": now_ts,
+            "exp": now_ts + ACCESS_TOKEN_LIFETIME_SECONDS,
+            "jti": str(uuid.uuid4()),
+            "token_version": 1,
+        }
+        token = sign_session_token(token_payload)
+
+        return AuthSessionResponse(
+            token=token,
+            store_id=store_id,
+            counter_label=DEFAULT_COUNTER_LABEL,
+            device_key=dev_key,
+            active_mode=primary_mode,
+            setup_complete=True,
         )
 
     async def logout(self, store_id: str) -> None:
@@ -1008,3 +1216,178 @@ class AuthService:
 
         await self.db.commit()
         return await self.get_store_profile(store_id)
+
+    # --- Supabase Multi-Tenant Shop Onboarding & PIN Lock ---
+
+    async def get_shop_me(self, shop_id: str) -> ShopProfileResponse:
+        """Fetches the authenticated shop's profile from `shops` (never exposes `pin_hash`)."""
+        async with self.db.execute(
+            """
+            SELECT id, email, full_name, avatar_url, shop_name, shop_phone,
+                   store_mode, pin_hash, onboarding_completed
+            FROM shops
+            WHERE id = ?
+            LIMIT 1
+            """,
+            (shop_id,),
+        ) as cur:
+            row = await cur.fetchone()
+
+        if not row:
+            raise VyaparAppException(
+                code="SHOP_NOT_FOUND",
+                message=f"Shop '{shop_id}' not found.",
+                status_code=404,
+            )
+
+        return ShopProfileResponse(
+            id=str(row["id"]),
+            email=str(row["email"] or ""),
+            full_name=row["full_name"],
+            avatar_url=row["avatar_url"],
+            shop_name=row["shop_name"],
+            shop_phone=row["shop_phone"],
+            store_mode=str(row["store_mode"] or "kirana"),
+            onboarding_completed=bool(row["onboarding_completed"]),
+            has_pin=bool(row["pin_hash"]),
+        )
+
+    async def complete_onboarding(
+        self,
+        shop_id: str,
+        req: ShopOnboardingRequest,
+    ) -> ShopProfileResponse:
+        """
+        `POST /api/v1/auth/onboarding`
+        Validates and persists shop profile (`shop_name`, `store_mode`, optional `shop_phone`),
+        hashes optional 4-digit `shop_pin` with PBKDF2-HMAC-SHA256 + random salt,
+        sets `onboarding_completed = True`, and optionally seeds starter SKUs scoped strictly
+        to `shop_id` when `seed_sample_catalog=True`.
+        """
+        shop_name = (req.shop_name or "").strip()
+        if not shop_name:
+            raise VyaparAppException(
+                code="INVALID_SHOP_NAME",
+                message="Shop name is required and cannot be empty.",
+                status_code=400,
+            )
+
+        store_mode = (req.store_mode or "").strip().lower()
+        if store_mode not in ("kirana", "medical", "electrical"):
+            raise VyaparAppException(
+                code="INVALID_STORE_MODE",
+                message=f"Invalid store_mode '{req.store_mode}'. Must be kirana, medical, or electrical.",
+                status_code=400,
+            )
+
+        shop_phone = (req.shop_phone or "").strip() or None
+
+        pin_hash_val: Optional[str] = None
+        if req.shop_pin is not None and req.shop_pin.strip() != "":
+            pin_str = req.shop_pin.strip()
+            if len(pin_str) != 4 or not pin_str.isdigit():
+                raise VyaparAppException(
+                    code="INVALID_PIN_FORMAT",
+                    message="shop_pin must be exactly 4 numeric digits.",
+                    status_code=400,
+                )
+            pin_hash_val = hash_pin_pbkdf2(pin_str)
+
+        async with self.db.execute(
+            "SELECT id FROM shops WHERE id = ? LIMIT 1",
+            (shop_id,),
+        ) as cur:
+            existing = await cur.fetchone()
+        if not existing:
+            raise VyaparAppException(
+                code="SHOP_NOT_FOUND",
+                message=f"Shop '{shop_id}' not found.",
+                status_code=404,
+            )
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        is_pg = bool(getattr(self.db, "is_postgres", False))
+        onboarding_val: Any = True if is_pg else 1
+
+        if pin_hash_val is not None:
+            await self.db.execute(
+                """
+                UPDATE shops
+                SET shop_name = ?, store_mode = ?, shop_phone = ?,
+                    pin_hash = ?, onboarding_completed = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (shop_name, store_mode, shop_phone, pin_hash_val, onboarding_val, now_iso, shop_id),
+            )
+        else:
+            await self.db.execute(
+                """
+                UPDATE shops
+                SET shop_name = ?, store_mode = ?, shop_phone = ?,
+                    onboarding_completed = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (shop_name, store_mode, shop_phone, onboarding_val, now_iso, shop_id),
+            )
+
+        # Keep mirror `stores` row in sync for legacy FK/profile parity
+        await self.db.execute(
+            """
+            INSERT INTO stores (id, shop_name, city, active_mode, token_version, created_at)
+            VALUES (?, ?, '', ?, 1, ?)
+            ON CONFLICT (id) DO UPDATE SET
+                shop_name = excluded.shop_name,
+                active_mode = excluded.active_mode
+            """,
+            (shop_id, shop_name, store_mode, now_iso),
+        )
+        await self.db.commit()
+
+        # Optional starter catalog strictly scoped to this shop_id
+        if req.seed_sample_catalog:
+            from apps.api.app.seed.seed_data import seed_sample_catalog_for_shop
+            await seed_sample_catalog_for_shop(
+                shop_id=shop_id,
+                conn=self.db,
+                store_mode=store_mode,
+            )
+            await self.db.commit()
+
+        return await self.get_shop_me(shop_id)
+
+    async def verify_shop_pin(self, shop_id: str, pin: str) -> PinVerifyResponse:
+        """
+        `POST /api/v1/auth/pin/verify`
+        Verifies a 4-digit counter lock/unlock PIN using constant-time `hmac.compare_digest`
+        against PBKDF2-HMAC-SHA256 `shops.pin_hash`.
+        Returns 200 on match, HTTP 401 on wrong or unconfigured PIN.
+        """
+        pin_str = (pin or "").strip()
+        if len(pin_str) != 4 or not pin_str.isdigit():
+            raise VyaparAppException(
+                code="INVALID_PIN",
+                message="PIN must be exactly 4 numeric digits.",
+                status_code=401,
+            )
+
+        async with self.db.execute(
+            "SELECT pin_hash FROM shops WHERE id = ? LIMIT 1",
+            (shop_id,),
+        ) as cur:
+            row = await cur.fetchone()
+
+        if not row or not row["pin_hash"]:
+            raise VyaparAppException(
+                code="INVALID_PIN",
+                message="Invalid counter PIN.",
+                status_code=401,
+            )
+
+        if not verify_pin_pbkdf2(pin_str, row["pin_hash"]):
+            raise VyaparAppException(
+                code="INVALID_PIN",
+                message="Invalid counter PIN.",
+                status_code=401,
+            )
+
+        return PinVerifyResponse(verified=True, shop_id=shop_id)

@@ -4,6 +4,31 @@ import aiosqlite
 from pydantic import BaseModel, Field
 from apps.api.app.core.config import settings
 
+DEFAULT_SHOP_ID = "demo-shop"
+
+
+def _tenant_where_clause(tenant_id: str, alias: str = "") -> tuple[str, List[Any]]:
+    """Build a portable SQLite/PostgreSQL tenant filter for dual (shop_id, store_id) tables.
+
+    - For 'demo-shop': matches ONLY rows where shop_id='demo-shop' AND store_id='demo-shop'.
+    - For any other tenant T (including Supabase shop UUIDs and legacy 'STORE-001'/'STORE-002'):
+      matches rows where shop_id=T OR legacy rows inserted with only store_id=T (default shop_id='demo-shop').
+    """
+    prefix = f"{alias}." if alias else ""
+    if tenant_id == DEFAULT_SHOP_ID:
+        return f"({prefix}shop_id = ? AND {prefix}store_id = ?)", [DEFAULT_SHOP_ID, DEFAULT_SHOP_ID]
+    return f"({prefix}shop_id = ? OR ({prefix}shop_id = ? AND {prefix}store_id = ?))", [
+        tenant_id,
+        DEFAULT_SHOP_ID,
+        tenant_id,
+    ]
+
+
+def _resolve_tenant_id(shop_id: str = DEFAULT_SHOP_ID, store_id: Optional[str] = None) -> str:
+    if store_id and shop_id == DEFAULT_SHOP_ID:
+        return store_id
+    return shop_id or store_id or DEFAULT_SHOP_ID
+
 # --- Pydantic Models matching CONTRACTS v1.0 ---
 
 class SkuBatch(BaseModel):
@@ -52,6 +77,7 @@ class SkuItem(BaseModel):
     strength: Optional[str] = None
     dosage_form: Optional[str] = None
     is_perishable: bool = False
+    shop_id: Optional[str] = None
     batches: List[SkuBatch] = Field(default_factory=list)
 
 
@@ -83,7 +109,7 @@ class CatalogService:
     ``skus.price_basis_qty`` base units (default 1).
     """
 
-    def __init__(self, db: aiosqlite.Connection):
+    def __init__(self, db: Any):
         self.db = db
 
     async def get_skus(
@@ -91,15 +117,16 @@ class CatalogService:
         mode: Optional[str] = None,
         search: Optional[str] = None,
         store_id: Optional[str] = None,
+        shop_id: str = DEFAULT_SHOP_ID,
     ) -> CatalogListResponse:
         """
-        Query SKUs from database with mode filtering, search text, and optional store_id scoping.
+        Query SKUs from database with mode filtering, search text, and strict shop_id/store_id scoping.
         Returns CatalogListResponse populated with batches (including price_basis_qty, strength,
         dosage_form, is_perishable, and nullable expiry_date sorted after dated batches).
         """
         query = """
             SELECT 
-                s.id, s.mode, s.name, s.hinglish_aliases_json, s.salt_name,
+                s.id, s.shop_id, s.mode, s.name, s.hinglish_aliases_json, s.salt_name,
                 s.schedule_class, s.base_unit, s.pack_unit, s.pack_size,
                 s.mrp_paise, s.price_basis_qty, s.cost_paise, s.gst_rate_bps, s.warranty_months,
                 s.barcode, s.reorder_level, s.velocity_score, s.stock_base_qty,
@@ -109,9 +136,10 @@ class CatalogService:
         """
         params: List[Any] = []
 
-        if store_id:
-            query += " AND s.store_id = ?"
-            params.append(store_id)
+        tenant_id = _resolve_tenant_id(shop_id=shop_id, store_id=store_id)
+        tenant_sql, tenant_params = _tenant_where_clause(tenant_id, alias="s")
+        query += f" AND {tenant_sql}"
+        params.extend(tenant_params)
 
         if mode and mode.lower() != "all":
             query += " AND s.mode = ?"
@@ -140,19 +168,25 @@ class CatalogService:
             )
 
         sku_ids = [row["id"] for row in rows]
-        # Query batches for all found SKUs
+        sku_shop_by_id = {row["id"]: (row["shop_id"] if "shop_id" in row.keys() else DEFAULT_SHOP_ID) for row in rows}
+        allowed_batch_shops = sorted(set(sku_shop_by_id.values()) | {tenant_id})
+        # Query batches for all found SKUs, scoped by shop_id to prevent cross-tenant batch leaks
         placeholders = ",".join("?" * len(sku_ids))
+        shop_placeholders = ",".join("?" * len(allowed_batch_shops))
         batch_query = f"""
-            SELECT id, sku_id, batch_no, expiry_date, qty_base, mrp_paise, distributor_name, returned_flag, returned_qty
+            SELECT id, shop_id, sku_id, batch_no, expiry_date, qty_base, mrp_paise, distributor_name, returned_flag, returned_qty
             FROM sku_batches
-            WHERE sku_id IN ({placeholders})
+            WHERE sku_id IN ({placeholders}) AND shop_id IN ({shop_placeholders})
             ORDER BY CASE WHEN expiry_date IS NULL THEN 1 ELSE 0 END ASC, expiry_date ASC
         """
-        batch_cursor = await self.db.execute(batch_query, sku_ids)
+        batch_cursor = await self.db.execute(batch_query, [*sku_ids, *allowed_batch_shops])
         batch_rows = await batch_cursor.fetchall()
 
         batches_by_sku: Dict[str, List[SkuBatch]] = {sid: [] for sid in sku_ids}
         for b in batch_rows:
+            b_shop = b["shop_id"] if "shop_id" in b.keys() else DEFAULT_SHOP_ID
+            if b_shop != sku_shop_by_id.get(b["sku_id"]):
+                continue
             batches_by_sku[b["sku_id"]].append(
                 SkuBatch(
                     batch_id=b["id"],
@@ -197,6 +231,7 @@ class CatalogService:
                     strength=r["strength"],
                     dosage_form=r["dosage_form"],
                     is_perishable=bool(r["is_perishable"]),
+                    shop_id=r["shop_id"] if "shop_id" in r.keys() else tenant_id,
                     batches=batches_by_sku.get(r["id"], []),
                 )
             )

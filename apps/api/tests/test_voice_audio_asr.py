@@ -16,7 +16,8 @@ from apps.api.app.services.phonetic_matcher import PhoneticMatcher
 from apps.api.app.services.voice_ai_service import VoiceAiService
 
 
-SAMPLE_AUDIO_B64 = base64.b64encode(b"RIFF\x24\x00\x00\x00WAVEfmt-audio-bytes").decode("ascii")
+SAMPLE_AUDIO_BYTES = b"WEBM\x00\x01\x02\x03" * 256  # 2048 bytes (> 1.5 KB pre-ASR gate)
+SAMPLE_AUDIO_B64 = base64.b64encode(SAMPLE_AUDIO_BYTES).decode("ascii")
 
 
 class _DummyAsyncClient:
@@ -103,8 +104,11 @@ async def test_transcribe_audio_groq_mime_mapping_and_timeout(
     assert filename == expected_filename
     assert content_type == expected_ct
     assert audio_bytes == base64.b64decode(SAMPLE_AUDIO_B64)
-    assert call["data"]["language"] == "hi"
-    assert res.engine_mode == "cloud"
+    # Romanized Hinglish mode omits `language` and injects a dynamic SKU prompt primer
+    assert "language" not in call["data"]
+    assert call["data"]["temperature"] == "0.0"
+    assert "prompt" in call["data"] and len(call["data"]["prompt"]) > 0
+    assert res.engine_mode == "groq_hinglish"
     assert res.normalized_transcript == "2 parle g"
     assert len(res.deltas) == 1
     assert res.deltas[0].sku_id == "SKU-KIR-005"
@@ -138,8 +142,9 @@ async def test_transcribe_audio_strips_data_uri_and_normalizes_language(monkeypa
     assert filename == "audio.ogg"
     assert content_type == "audio/ogg"
     assert audio_bytes == base64.b64decode(SAMPLE_AUDIO_B64)
-    assert call["data"]["language"] == "en"
-    assert res.engine_mode == "cloud"
+    assert "language" not in call["data"]
+    assert call["data"]["model"] == "whisper-large-v3-turbo"
+    assert res.engine_mode == "groq_hinglish"
     assert res.deltas[0].sku_id == "SKU-KIR-002"
 
 
@@ -206,7 +211,7 @@ async def test_api_voice_parse_endpoint_accepts_audio_without_transcript(monkeyp
 
     assert resp.status_code == 200
     data = resp.json()
-    assert data["engine_mode"] == "cloud"
+    assert data["engine_mode"] == "groq_hinglish"
     assert len(data["deltas"]) == 1
     assert data["deltas"][0]["sku_id"] == "SKU-ELE-001"
     assert data["deltas"][0]["qty_input"] == 15.0

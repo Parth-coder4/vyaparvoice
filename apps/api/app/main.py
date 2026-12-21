@@ -14,6 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from apps.api.app.core.config import settings
 from apps.api.app.core.database import get_db_connection, init_db_schema
+from apps.api.app.core.db import close_db, get_db_backend, init_db
 from apps.api.app.seed.seed_data import seed_database
 from apps.api.app.core.errors import (
     VyaparAppException,
@@ -65,25 +66,26 @@ logger = logging.getLogger("vyaparvoice_api")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    # Lifespan startup: initialize DB schema, execute idempotent seed, and start outbox worker
-    logger.info("Initializing SQLite database connection and schemas...")
-    conn = await get_db_connection()
-    try:
-        await init_db_schema(conn)
-    finally:
-        await conn.close()
+    # Lifespan startup: initialize active DB backend schema (Postgres or SQLite WAL), optional demo seed, and outbox worker
+    backend = get_db_backend()
+    logger.info("Initializing %s database connection and schemas...", backend)
+    await init_db()
 
-    logger.info("Running Nov 2026 synthetic seed (idempotent)...")
-    seed_database(settings.SQLITE_DB_PATH)
+    if backend == "sqlite" and os.getenv("SEED_DEMO_DATA", "false").lower() in ("true", "1"):
+        logger.info("Running synthetic demo seed (SEED_DEMO_DATA=true)...")
+        seed_database(settings.SQLITE_DB_PATH)
+    else:
+        logger.info("Skipping synthetic demo seed (set SEED_DEMO_DATA=true on SQLite to load sample data).")
 
     logger.info("Starting outbox background worker...")
     await outbox_worker.start()
 
     yield
 
-    # Lifespan shutdown: stop worker
+    # Lifespan shutdown: stop worker and release DB pool
     logger.info("Shutting down outbox worker...")
     await outbox_worker.stop()
+    await close_db()
 
 
 app = FastAPI(
@@ -143,28 +145,32 @@ if settings.USE_MOCK_STUBS or os.getenv("USE_MOCK_STUBS", "false").lower() in ("
 
 
 def _is_vision_library_available() -> bool:
+    """Gemini Vision uses lightweight httpx REST calls (no google-genai SDK needed)."""
     try:
-        from google import genai  # noqa: F401
+        import httpx  # noqa: F401
         return True
     except ImportError:
-        pass
-    try:
-        import google.generativeai  # noqa: F401
-        return True
-    except ImportError:
-        pass
-    return False
+        return False
 
 
 @app.get("/health")
 async def health_check():
-    asr_available = bool(settings.GROQ_API_KEY)
-    vision_available = bool(settings.GEMINI_API_KEY and _is_vision_library_available())
+    asr_available = bool(
+        settings.GROQ_API_KEY
+        or settings.SARVAM_API_KEY
+        or os.getenv("HF_ASR_WORKER_URL")
+    )
+    vision_available = bool(
+        (settings.GEMINI_API_KEY and _is_vision_library_available())
+        or os.getenv("HF_OCR_WORKER_URL")
+    )
     tts_available = bool(settings.SARVAM_API_KEY)
     degraded = not (asr_available and vision_available and tts_available)
 
     health_data = {
         "status": "healthy",
+        "db_backend": get_db_backend(),
+        "supabase_auth_configured": settings.supabase_auth_configured,
         "asr_available": asr_available,
         "vision_available": vision_available,
         "tts_available": tts_available,
@@ -185,12 +191,22 @@ async def health_ready():
             await cursor.fetchone()
 
             # 2. Check schema readiness: ensure core tables exist
-            cursor = await conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('stores', 'skus', 'receipts', 'sync_outbox');"
-            )
-            rows = await cursor.fetchall()
-            existing_tables = {row[0] for row in rows}
-            required_tables = {"stores", "skus", "receipts", "sync_outbox"}
+            if getattr(conn, "is_postgres", False):
+                required_tables = {"shops", "stores", "skus", "receipts", "sync_outbox"}
+                cursor = await conn.execute(
+                    "SELECT table_name FROM information_schema.tables "
+                    "WHERE table_schema = 'public' AND table_name IN ('shops', 'stores', 'skus', 'receipts', 'sync_outbox');"
+                )
+                rows = await cursor.fetchall()
+                existing_tables = {row["table_name"] for row in rows}
+            else:
+                required_tables = {"stores", "skus", "receipts", "sync_outbox"}
+                cursor = await conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('shops', 'stores', 'skus', 'receipts', 'sync_outbox');"
+                )
+                rows = await cursor.fetchall()
+                existing_tables = {row[0] for row in rows}
+
             if not required_tables.issubset(existing_tables):
                 raise RuntimeError(f"Missing core schema tables: {required_tables - existing_tables}")
         finally:
@@ -199,7 +215,9 @@ async def health_ready():
         return {
             "status": "ok",
             "database": "connected",
+            "db_backend": get_db_backend(),
             "schema_ready": True,
+            "shops_ready": "shops" in existing_tables,
             "schema_version": "v2.0",
         }
     except Exception as exc:

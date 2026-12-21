@@ -4,11 +4,10 @@ Contract Version: v1.0 (Endpoints E11, E12).
 """
 
 from typing import Optional
-import aiosqlite
 from fastapi import APIRouter, Depends, Query
 
 from apps.api.app.core.database import get_db
-from apps.api.app.core.security import get_current_store_id
+from apps.api.app.core.security import CurrentShop, get_current_shop
 from apps.api.app.services.radar_service import (
     RadarService,
     RadarAlertsResponse,
@@ -27,8 +26,8 @@ router = APIRouter(prefix="/api/v1/radar", tags=["radar"])
 async def get_radar_alerts(
     mode: Optional[str] = Query("all", description="Trade mode: all, kirana, medical, electrical"),
     window_days: int = Query(30, description="Expiry window in days"),
-    store_id: str = Depends(get_current_store_id),
-    db: aiosqlite.Connection = Depends(get_db),
+    current_shop: CurrentShop = Depends(get_current_shop),
+    db=Depends(get_db),
 ) -> RadarAlertsResponse:
     """
     Contract E11: GET /api/v1/radar/alerts
@@ -37,7 +36,12 @@ async def get_radar_alerts(
     and low-stock alerts with velocity and margin % metrics.
     """
     service = RadarService(db)
-    return await service.get_alerts(mode=mode, window_days=window_days, store_id=store_id)
+    return await service.get_alerts(
+        mode=mode,
+        window_days=window_days,
+        store_id=current_shop.id,
+        shop_id=current_shop.id,
+    )
 
 
 @router.post(
@@ -47,8 +51,8 @@ async def get_radar_alerts(
 )
 async def execute_radar_action(
     req: RadarActionRequest,
-    store_id: str = Depends(get_current_store_id),
-    db: aiosqlite.Connection = Depends(get_db),
+    current_shop: CurrentShop = Depends(get_current_shop),
+    db=Depends(get_db),
 ) -> RadarActionResponse:
     """
     Contract E12: POST /api/v1/radar/action
@@ -58,4 +62,8 @@ async def execute_radar_action(
     - quick_restock: executes 2-tap inline restock and appends STOCK_IN_MANUAL event.
     """
     service = RadarService(db)
-    return await service.execute_action(req, store_id=store_id)
+    return await service.execute_action(
+        req,
+        store_id=current_shop.id,
+        shop_id=current_shop.id,
+    )

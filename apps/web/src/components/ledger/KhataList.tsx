@@ -67,7 +67,7 @@ export const DEFAULT_KHATA_CUSTOMERS: KhataCustomerItem[] = [
 ];
 
 export function KhataList({
-  customers = DEFAULT_KHATA_CUSTOMERS,
+  customers = [],
   onSendReminder,
   onAddCustomer,
   onAddTransaction,

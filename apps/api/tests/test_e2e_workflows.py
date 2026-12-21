@@ -205,7 +205,7 @@ def test_w2_kirana_voice_checkout_raju_sharma_reconciliation(client, isolated_wa
     )
     assert parse_data["customer_name"] == "Raju Sharma"
     assert parse_data["payment_mode"] == "udhaar"
-    assert parse_data["engine_mode"] in ("cloud", "offline_fallback")
+    assert parse_data["engine_mode"] in ("web_speech", "browser_web_speech", "cloud", "offline_fallback")
 
     # Item deltas verification: Nariyal Tel (2000 paise) + Chini Paav (7400 paise) = 9400 paise
     deltas = parse_data["deltas"]

@@ -29,6 +29,7 @@ export interface SkuItem {
   pack_unit: StockUnit;
   pack_size: number;
   mrp_paise: number;
+  price_basis_qty?: number;
   cost_paise: number;
   gst_rate_bps: number;
   warranty_months: number;
@@ -82,6 +83,7 @@ export interface PendingReceipt {
 
 export interface PendingMutation {
   id: string;
+  store_id?: string;
   type: "stock_intake" | "create_customer" | "customer_transaction" | "radar_action" | string;
   endpoint: string;
   payload: unknown;
@@ -187,9 +189,25 @@ export async function saveStoreProfile(profile: StoreProfile): Promise<string> {
   return await dexieDb.storeProfile.put(profile);
 }
 
-export async function getStoreProfile(): Promise<StoreProfile | undefined> {
+export async function getStoreProfile(storeId?: string): Promise<StoreProfile | undefined> {
+  if (storeId) {
+    return await dexieDb.storeProfile.get(storeId);
+  }
   const all = await dexieDb.storeProfile.toArray();
   return all[0];
+}
+
+/**
+ * Clear active-account local caches (SKUs, Khata customers, storeProfile) on logout or
+ * when switching to a different store_id so Account B never sees Account A's cached data.
+ * Pending offline receipts/mutations remain intact in IndexedDB tagged with their store_id.
+ */
+export async function clearStoreSessionCaches(): Promise<void> {
+  await Promise.all([
+    dexieDb.skus.clear(),
+    dexieDb.customers.clear(),
+    dexieDb.storeProfile.clear(),
+  ]);
 }
 
 export type NewPendingReceiptInput = Omit<
@@ -220,7 +238,8 @@ export async function savePendingReceipt(receipt: NewPendingReceiptInput): Promi
 }
 
 export async function getPendingReceipts(
-  filter: boolean | PendingReceiptStatus | PendingReceiptStatus[] = false
+  filter: boolean | PendingReceiptStatus | PendingReceiptStatus[] = false,
+  storeId?: string
 ): Promise<PendingReceipt[]> {
   let targetStatuses: PendingReceiptStatus[];
   if (filter === true) {
@@ -235,6 +254,9 @@ export async function getPendingReceipts(
 
   const rows = await dexieDb.pendingReceipts
     .filter((r) => {
+      if (storeId && r.store_id && r.store_id !== storeId) {
+        return false;
+      }
       const effectiveStatus: PendingReceiptStatus = r.status ?? (r.synced ? "synced" : "pending");
       return targetStatuses.includes(effectiveStatus);
     })
@@ -243,17 +265,20 @@ export async function getPendingReceipts(
   return rows.sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 
-export async function getUnsyncedReceipts(): Promise<PendingReceipt[]> {
-  return await getPendingReceipts(["pending", "failed"]);
+export async function getUnsyncedReceipts(storeId?: string): Promise<PendingReceipt[]> {
+  return await getPendingReceipts(["pending", "failed"], storeId);
 }
 
-export async function getFailedReceipts(): Promise<PendingReceipt[]> {
-  return await getPendingReceipts("failed");
+export async function getFailedReceipts(storeId?: string): Promise<PendingReceipt[]> {
+  return await getPendingReceipts("failed", storeId);
 }
 
-export async function getPendingCount(): Promise<number> {
+export async function getPendingCount(storeId?: string): Promise<number> {
   return await dexieDb.pendingReceipts
     .filter((r) => {
+      if (storeId && r.store_id && r.store_id !== storeId) {
+        return false;
+      }
       const effectiveStatus: PendingReceiptStatus = r.status ?? (r.synced ? "synced" : "pending");
       return effectiveStatus === "pending" || effectiveStatus === "failed";
     })

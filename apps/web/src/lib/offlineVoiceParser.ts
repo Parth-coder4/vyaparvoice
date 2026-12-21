@@ -48,12 +48,20 @@ const DEV_WORD_OVERRIDES: Record<string, string> = {
   सौ: "sau", हजार: "hazaar", "हज़ार": "hazaar",
   किलो: "kilo", ग्राम: "gram", लीटर: "litre", मीटर: "meter",
   गोली: "goli", गोलियां: "goliya", पत्ता: "patta", पेटी: "peti",
-  पैकेट: "packet", वाला: "wala", वाली: "wali", वाले: "wale",
+  पैकेट: "packet", स्ट्रिप: "strip", स्ट्रिप्स: "strips",
+  टैब: "tab", टैब्स: "tabs", टैबलेट: "tablet", टैबलेट्स: "tablets",
+  कैप: "cap", कैप्सूल: "capsule", कैप्सूल्स: "capsules", केप्सूल: "capsule", "कॅप्सूल": "capsule",
+  इट्रैकैम: "itrachem", इट्राकैम: "itrachem", इट्राकेम: "itrachem", इंट्रैकैम: "itrachem",
+  इट्राकेप: "itrachem", इट्रासिप: "itracip",
+  डाइक्लोरान: "dicloran", डाइक्लोरेन: "dicloran", डायक्लोरान: "dicloran", डिक्लोरान: "dicloran",
+  ए: "a",
+  वाला: "wala", वाली: "wali", वाले: "wale",
   रुपये: "rupaye", रुपए: "rupaye", खाते: "khate", खाता: "khata",
   उधार: "udhaar", बाकी: "baki", में: "mein", मे: "mein",
   के: "ke", का: "ka", की: "ki", हटा: "hata", हटाओ: "hatao",
   निकाल: "nikal", वापस: "wapas", नहीं: "nahi", नही: "nahi",
-  करो: "karo", तार: "taar", सरसों: "sarso", सरसो: "sarso",
+  करो: "karo", जोड़: "jod", जोड़ो: "jodo", जोड़ें: "jodo",
+  तार: "taar", सरसों: "sarso", सरसो: "sarso",
   कैश: "cash", नकद: "cash", यूपीआई: "upi", राजू: "raju",
 };
 
@@ -147,6 +155,8 @@ const COMMODITY_MAP: Record<string, string> = {
   taar: "wire", tar: "wire", tel: "oil", namak: "salt",
   sakkar: "sugar", shakkar: "sugar", chini: "sugar",
   goli: "tablet", goliya: "tablet", goliyan: "tablet",
+  tab: "tablet", tabs: "tablet",
+  cap: "tablet", caps: "tablet", capsule: "tablet", capsules: "tablet",
   pankha: "fan", batti: "bulb", aata: "atta",
   sabun: "soap", dawai: "medicine", biskut: "biscuit",
   biskuit: "biscuit", chai: "tea", patti: "tea",
@@ -167,12 +177,17 @@ const PHONETIC_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\baashirwad\b/g, "aashirvaad"],
   [/\bphynolex\b/g, "finolex"],
   [/\bphinolex\b/g, "finolex"],
+  [/\b(?:itracam|intracam|intrachem|itrakem|itracem|itrecam|etrachem|itrakaim|itraikaim|itrekaim|itrakaem|itrekam)\b/g, "itrachem"],
+  [/\b(?:itrasip|intracip|itrecyp|itracyp)\b/g, "itracip"],
   [/\bbiskut\b/g, "biscuit"],
 ];
 
 export function normalizePhonetic(text: string): string {
   let s = transliterateDevanagariToLatin(text).toLowerCase().trim();
   s = s.replace(/-/g, " ").replace(/[^\w\s.]/g, " ").replace(/\s+/g, " ").trim();
+  s = s
+    .replace(/\b([a-z]{3,})(\d+)\b/g, "$1 $2")
+    .replace(/\b(\d+)(tab|tabs|tablet|tablets|cap|caps|capsule|capsules)\b/g, "$1 $2");
   for (const [pat, repl] of PHONETIC_REPLACEMENTS) {
     s = s.replace(pat, repl);
   }
@@ -232,6 +247,44 @@ function resolveNumber(token: string): number | null {
   return null;
 }
 
+const MED_NAME_HINT_RE = /\b(?:cap|caps|capsule|capsules|tab|tabs|tablet|tablets|syp|syrup|lotion|cream|gel|inj|drops?)\b|\b\d+(?:tab|tabs|cap|caps)\b/i;
+const MED_TAB_CAP_HINT_RE = /\b(?:cap|caps|capsule|capsules|tab|tabs|tablet|tablets)\b|\b\d+(?:tab|tabs|cap|caps)\b/i;
+
+function looksLikeMedicalName(name?: string): boolean {
+  return Boolean(name && MED_NAME_HINT_RE.test(name));
+}
+
+function deriveMedicalAliases(name: string, baseUnit = ""): string[] {
+  const cleaned = (name || "").trim().toLowerCase();
+  if (!cleaned) return [];
+  const derived: string[] = [];
+  const withoutPack = cleaned.replace(/\s+\d+\s*\*+\s*$/i, "").trim();
+  const withoutDosage = withoutPack
+    .replace(/\s*(?:cap|caps|capsule|capsules|tab|tabs|tablet|tablets|syp|syrup|lotion|cream|gel|inj|drops?)\s*$/i, "")
+    .trim();
+  if (withoutDosage && withoutDosage !== cleaned) derived.push(withoutDosage);
+  const tokens = withoutDosage.split(/\s+/).filter(Boolean);
+  const genericRoots = new Set(["oral", "sterile", "water", "normal", "saline", "vitamin", "multi", "cough"]);
+  const isTabOrCap = baseUnit.toLowerCase() === "tab" || MED_TAB_CAP_HINT_RE.test(cleaned);
+  if (tokens.length > 0) {
+    const brand = tokens[0];
+    if (brand.length >= 4 && /^[a-z]+$/.test(brand) && !genericRoots.has(brand)) {
+      if (brand !== cleaned && !derived.includes(brand)) derived.push(brand);
+      if (isTabOrCap) {
+        for (const extra of [`${brand} tablet`, `${brand} capsule`]) {
+          if (!derived.includes(extra)) derived.push(extra);
+        }
+      }
+    }
+  }
+  if (withoutDosage && withoutDosage !== cleaned && isTabOrCap) {
+    for (const extra of [`${withoutDosage} tablet`, `${withoutDosage} capsule`]) {
+      if (!derived.includes(extra)) derived.push(extra);
+    }
+  }
+  return derived;
+}
+
 function scoreSku(
   query: string,
   sku: SkuItem,
@@ -247,6 +300,9 @@ function scoreSku(
     sku.name,
     ...(sku.hinglish_aliases || []),
     ...(sku.salt_name ? [sku.salt_name] : []),
+    ...(sku.mode === "medical" || looksLikeMedicalName(sku.name)
+      ? deriveMedicalAliases(sku.name, sku.base_unit)
+      : []),
   ];
 
   let best = 0;
@@ -301,7 +357,7 @@ function scoreSku(
 const UNIT_PATTERNS: Array<[RegExp, string]> = [
   [/\b(?:peti|petiyan|petee|box|carton)\b/i, "peti"],
   [/\b(?:patta|patte|strip|strips)\b/i, "strip"],
-  [/\b(?:goli|goliyan|goliya|tab|tabs|tablet|tablets)\b/i, "tab"],
+  [/\b(?:goli|goliyan|goliya|tab|tabs|tablet|tablets|cap|caps|capsule|capsules)\b/i, "tab"],
   [/\b(?:meter|metre|m)\b/i, "m"],
   [/\b(?:coil|coils)\b/i, "coil"],
   [/\b(?:kilo|kg|kilos|kilogram)\b/i, "kg"],
@@ -317,6 +373,7 @@ const UNIT_WORDS = new Set([
   "peti", "petiyan", "petee", "box", "carton",
   "patta", "patte", "strip", "strips",
   "goli", "goliyan", "goliya", "tab", "tabs", "tablet", "tablets",
+  "cap", "caps", "capsule", "capsules",
   "meter", "metre", "m", "coil", "coils",
   "kilo", "kg", "kilos", "kilogram", "gram", "gm", "grams", "g",
   "liter", "litre", "l", "liters", "ml",
@@ -422,7 +479,8 @@ function splitSegments(cleanedText: string): string[] {
 
 function extractQuantityAndUnit(
   text: string,
-  defaultUnit: string = "pkt"
+  defaultUnit: string = "pkt",
+  catalog: SkuItem[] = []
 ): {
   query: string;
   qty: number;
@@ -478,9 +536,10 @@ function extractQuantityAndUnit(
     }
   }
 
-  // Separate attached units like 5kg, 15m, 2L (not 2.5mm, 650mg, 16a)
+  // Separate stuck brand+strength ('itrachem200' -> 'itrachem 200') and attached units like 5kg, 15m, 2L, 2caps
+  s = s.replace(/\b([a-z]{3,})(\d+)\b/gi, "$1 $2");
   s = s.replace(
-    /(?<!\d\.)\b(\d+(?:\.\d+)?)(m|meter|metre|kg|kilo|ml|l|litre|liter|tab|tabs|pkt|pcs)\b/gi,
+    /(?<!\d\.)\b(\d+(?:\.\d+)?)(m|meter|metre|kg|kilo|ml|l|litre|liter|tab|tabs|tablet|tablets|cap|caps|capsule|capsules|pkt|pcs)\b/gi,
     "$1 $2"
   );
 
@@ -498,8 +557,21 @@ function extractQuantityAndUnit(
   let extractedQty: number | null = null;
   const remWords: string[] = [];
 
-  for (const w of words) {
-    if (/^(650|625|500|250|40|9w|16a|32a|6a|1200mm|2\.5mm|1\.5mm|80g|70g|10mg)$/i.test(w)) {
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const prevWord = i > 0 ? words[i - 1] : "";
+    const isMedStrength =
+      Boolean(prevWord) &&
+      /^\d+$/.test(w) &&
+      catalog.some(
+        (sku) =>
+          (sku.mode === "medical" || looksLikeMedicalName(sku.name)) &&
+          new RegExp(`\\b${prevWord.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+${w}\\b`, "i").test(sku.name)
+      );
+    if (
+      /^(650|625|500|250|40|9w|16a|32a|6a|1200mm|2\.5mm|1\.5mm|80g|70g|10mg)$/i.test(w) ||
+      isMedStrength
+    ) {
       remWords.push(w);
       continue;
     }
@@ -514,9 +586,9 @@ function extractQuantityAndUnit(
   if (extractedQty !== null && !hasFraction) qty = extractedQty;
 
   const fillerStop = new Set([
-    "kaat", "do", "karo", "de", "bhejo", "chahiye", "aur", "and", "ki", "ka", "ke",
-    "restock", "inward", "add", "dal", "daal", "lo", "dena", "lena",
-    "give", "me", "please", "put", "get", "want", "need",
+    "kaat", "do", "karo", "de", "bhejo", "chahiye", "aur", "and", "ki", "ka", "ke", "of",
+    "restock", "inward", "add", "dal", "daal", "daalo", "dalo", "jodo", "jod", "lagao",
+    "lo", "dena", "lena", "give", "me", "please", "put", "get", "want", "need",
   ]);
   const query = remWords.filter((w) => !fillerStop.has(w)).join(" ").trim();
   return { query, qty, unit, targetPricePaise };
@@ -553,9 +625,21 @@ function computeLinePricing(
     qtyBase = qty * packSize;
   }
 
-  // Handle per-gram (44 paise/g in MASTER_SEED_SKUS) vs per-kg mrp_paise
-  const unitPricePaise = sku.mrp_paise;
-  const lineTotalPaise = Math.round(unitPricePaise * qtyBase);
+  const priceBasis = Math.max(1, sku.price_basis_qty || 1);
+  const lineTotalPaise = Math.round((qtyBase * sku.mrp_paise) / priceBasis);
+  let unitPricePaise: number;
+  if (
+    uLower === "peti" ||
+    uLower === "strip" ||
+    uLower === "coil" ||
+    (pLower && uLower === pLower && packSize > 1)
+  ) {
+    unitPricePaise = Math.round((packSize * sku.mrp_paise) / priceBasis);
+  } else if ((uLower === "kg" && bLower === "g") || (uLower === "l" && bLower === "ml")) {
+    unitPricePaise = Math.round((1000 * sku.mrp_paise) / priceBasis);
+  } else {
+    unitPricePaise = Math.round(sku.mrp_paise / priceBasis);
+  }
   return { qtyBase, unitInput, unitPricePaise, lineTotalPaise };
 }
 
@@ -659,7 +743,11 @@ export function parseOfflineTranscript(
       .replace(/\b(?:hata\s*do|hatao|nikal\s*do|cancel(?:\s*karo)?|remove|delete)\b/gi, " ")
       .trim();
 
-    const { query, qty, unit, targetPricePaise } = extractQuantityAndUnit(segWithoutAction);
+    const { query, qty, unit, targetPricePaise } = extractQuantityAndUnit(
+      segWithoutAction,
+      "pkt",
+      searchPool
+    );
     const matchQuery = query || segWithoutAction;
 
     // Havells MCB 2PC ambiguity check

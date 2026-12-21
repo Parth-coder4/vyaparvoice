@@ -227,7 +227,7 @@ async def test_endpoint_e6_voice_parse_kirana_mode(fresh_test_db):
         data = resp.json()
         assert data["customer_name"] == "Raju Sharma"
         assert data["payment_mode"] == "udhaar"
-        assert data["engine_mode"] in ["cloud", "offline_fallback"]
+        assert data["engine_mode"] in ["web_speech", "browser_web_speech", "cloud", "offline_fallback"]
 
         # 2000 + 7400 = 9400 paise
         line_totals = [d["line_total_paise"] for d in data["deltas"]]

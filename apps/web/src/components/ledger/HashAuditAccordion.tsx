@@ -85,17 +85,16 @@ export const DEFAULT_LEDGER_EVENTS: LedgerEventItem[] = [
   },
 ];
 
-const DEFAULT_OUTBOX_STATUS: OutboxStatus = {
+const EMPTY_OUTBOX_STATUS: OutboxStatus = {
   pending_count: 0,
-  synced_count: 3,
+  synced_count: 0,
   failed_count: 0,
-  last_run_at: "23 Nov 2026 11:45 AM",
 };
 
 export function HashAuditAccordion({
   initialOpen = true,
-  events = DEFAULT_LEDGER_EVENTS,
-  outboxStatus = DEFAULT_OUTBOX_STATUS,
+  events = [],
+  outboxStatus = EMPTY_OUTBOX_STATUS,
   onVerify,
   className,
 }: HashAuditAccordionProps) {

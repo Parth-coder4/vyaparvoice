@@ -9,8 +9,27 @@ import httpx
 
 from apps.api.app.core.config import settings
 from apps.api.app.core.database import get_db_connection
+from apps.api.app.services.catalog_service import _resolve_tenant_id, _tenant_where_clause, DEFAULT_SHOP_ID
 
 logger = logging.getLogger("outbox_worker")
+
+
+def _is_postgres_conn(conn: Any) -> bool:
+    return bool(getattr(conn, "is_postgres", False) or getattr(conn, "dialect", "") == "postgres")
+
+
+async def _table_exists(conn: Any, table_name: str) -> bool:
+    if _is_postgres_conn(conn):
+        cur = await conn.execute(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ? LIMIT 1",
+            (table_name,),
+        )
+    else:
+        cur = await conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name=?;",
+            (table_name,),
+        )
+    return (await cur.fetchone()) is not None
 
 
 class OutboxWorker:
@@ -106,20 +125,43 @@ class OutboxWorker:
         jitter = random.uniform(0.0, 0.25 * base_delay)
         return (now_dt + timedelta(seconds=base_delay + jitter)).isoformat()
 
-    async def _build_event_payload(self, conn: Any, event_id: str) -> Optional[Dict[str, Any]]:
-        evt_cur = await conn.execute(
-            """
-            SELECT seq_id, event_id, event_type, store_id, payload_json,
-                   prev_hash, event_hash, hash_version, created_at
-            FROM ledger_events
-            WHERE event_id = ?
-            LIMIT 1
-            """,
-            (event_id,),
-        )
+    async def _build_event_payload(
+        self,
+        conn: Any,
+        event_id: str,
+        shop_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        if shop_id:
+            tenant_sql, tenant_params = _tenant_where_clause(shop_id)
+            evt_cur = await conn.execute(
+                f"""
+                SELECT seq_id, event_id, event_type, shop_id, store_id, payload_json,
+                       prev_hash, event_hash, hash_version, created_at
+                FROM ledger_events
+                WHERE event_id = ? AND {tenant_sql}
+                LIMIT 1
+                """,
+                [event_id, *tenant_params],
+            )
+        else:
+            evt_cur = await conn.execute(
+                """
+                SELECT seq_id, event_id, event_type, shop_id, store_id, payload_json,
+                       prev_hash, event_hash, hash_version, created_at
+                FROM ledger_events
+                WHERE event_id = ?
+                LIMIT 1
+                """,
+                (event_id,),
+            )
         evt = await evt_cur.fetchone()
         if not evt:
             return None
+
+        evt_shop_id = evt["shop_id"] if "shop_id" in evt.keys() else evt["store_id"]
+        created_at_val = (
+            evt["created_at"].isoformat() if hasattr(evt["created_at"], "isoformat") else evt["created_at"]
+        )
 
         try:
             parsed_payload = json.loads(evt["payload_json"]) if evt["payload_json"] else {}
@@ -129,13 +171,14 @@ class OutboxWorker:
         payload: Dict[str, Any] = {
             "event_id": evt["event_id"],
             "event_type": evt["event_type"],
+            "shop_id": evt_shop_id,
             "store_id": evt["store_id"],
             "seq_id": evt["seq_id"],
             "payload": parsed_payload,
             "prev_hash": evt["prev_hash"],
             "event_hash": evt["event_hash"],
             "hash_version": evt["hash_version"],
-            "created_at": evt["created_at"],
+            "created_at": created_at_val,
         }
 
         if evt["event_type"] == "CHECKOUT":
@@ -145,18 +188,21 @@ class OutboxWorker:
                        subtotal_paise, gst_paise, total_paise, prev_due_paise, new_due_paise,
                        created_at
                 FROM receipts
-                WHERE ledger_event_id = ? AND store_id = ?
+                WHERE ledger_event_id = ? AND store_id = ? AND shop_id = ?
                 LIMIT 1
                 """,
-                (event_id, evt["store_id"]),
+                (event_id, evt["store_id"], evt_shop_id),
             )
             rec = await rec_cur.fetchone()
             if rec:
-                payload["receipt"] = dict(rec)
+                rec_dict = dict(rec)
+                if hasattr(rec_dict.get("created_at"), "isoformat"):
+                    rec_dict["created_at"] = rec_dict["created_at"].isoformat()
+                payload["receipt"] = rec_dict
 
         return payload
 
-    async def process_pending_outbox(self) -> Dict[str, Any]:
+    async def process_pending_outbox(self, shop_id: Optional[str] = None) -> Dict[str, Any]:
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.isoformat()
         self.last_run_at = now_iso
@@ -171,17 +217,15 @@ class OutboxWorker:
 
         conn = await get_db_connection()
         try:
-            cursor = await conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='sync_outbox';"
-            )
-            if not await cursor.fetchone():
+            if not await _table_exists(conn, "sync_outbox"):
                 return {"processed": 0, "synced": 0, "failed": 0, "sync_enabled": True}
 
+            is_pg = _is_postgres_conn(conn)
             # 1. Recover stale in_flight claims and atomically claim due pending rows
-            await conn.execute("BEGIN IMMEDIATE")
+            if not is_pg:
+                await conn.execute("BEGIN IMMEDIATE")
             try:
-                await conn.execute(
-                    """
+                stale_sql = """
                     UPDATE sync_outbox
                     SET status = 'pending',
                         claimed_at = NULL,
@@ -189,21 +233,29 @@ class OutboxWorker:
                     WHERE status = 'in_flight'
                       AND claimed_at IS NOT NULL
                       AND claimed_at <= ?
-                    """,
-                    (now_iso, stale_cutoff_iso),
-                )
+                """
+                stale_params: List[Any] = [now_iso, stale_cutoff_iso]
+                if shop_id:
+                    stale_sql += " AND shop_id = ?"
+                    stale_params.append(shop_id)
+                await conn.execute(stale_sql, stale_params)
 
-                claim_cur = await conn.execute(
-                    """
-                    SELECT id, event_id, attempts
+                claim_sql = """
+                    SELECT id, event_id, shop_id, attempts
                     FROM sync_outbox
                     WHERE status = 'pending'
                       AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-                    ORDER BY COALESCE(created_at, updated_at, '') ASC, id ASC
-                    LIMIT ?
-                    """,
-                    (now_iso, self.batch_size),
-                )
+                """
+                claim_params: List[Any] = [now_iso]
+                if shop_id:
+                    claim_sql += " AND shop_id = ?"
+                    claim_params.append(shop_id)
+                claim_sql += " ORDER BY COALESCE(created_at, updated_at) ASC, id ASC LIMIT ?"
+                claim_params.append(self.batch_size)
+                if is_pg:
+                    claim_sql += " FOR UPDATE SKIP LOCKED"
+
+                claim_cur = await conn.execute(claim_sql, claim_params)
                 claimed_rows = await claim_cur.fetchall()
                 if not claimed_rows:
                     await conn.commit()
@@ -234,12 +286,17 @@ class OutboxWorker:
             for row in claimed_rows:
                 item_id = row["id"]
                 event_id = row["event_id"]
+                row_shop_id = row["shop_id"] if "shop_id" in row.keys() else shop_id
                 new_attempts = int(row["attempts"] or 0) + 1
                 finish_dt = datetime.now(timezone.utc)
                 finish_iso = finish_dt.isoformat()
 
                 try:
-                    payload = await self._build_event_payload(conn, event_id) if event_id else None
+                    payload = (
+                        await self._build_event_payload(conn, event_id, shop_id=shop_id)
+                        if event_id
+                        else None
+                    )
                     if payload is None:
                         raise ValueError(f"Ledger event '{event_id}' not found for outbox item {item_id}")
 
@@ -247,6 +304,8 @@ class OutboxWorker:
                         "Content-Type": "application/json",
                         "Idempotency-Key": str(event_id),
                     }
+                    if row_shop_id:
+                        headers["X-Shop-Id"] = str(row_shop_id)
                     if settings.SYNC_AUTH_TOKEN:
                         headers["Authorization"] = f"Bearer {settings.SYNC_AUTH_TOKEN}"
 
@@ -303,14 +362,15 @@ class OutboxWorker:
         finally:
             await conn.close()
 
-    async def get_status_counts(self, store_id: Optional[str] = None) -> Dict[str, Any]:
+    async def get_status_counts(
+        self,
+        store_id: Optional[str] = None,
+        shop_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         sync_enabled = bool(settings.SYNC_TARGET_URL)
         conn = await get_db_connection()
         try:
-            cursor = await conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='sync_outbox';"
-            )
-            if not await cursor.fetchone():
+            if not await _table_exists(conn, "sync_outbox"):
                 return {
                     "pending_count": 0,
                     "in_flight_count": 0,
@@ -320,9 +380,11 @@ class OutboxWorker:
                     "last_run_at": self.last_run_at,
                 }
 
-            if store_id:
+            tenant_id = shop_id or store_id
+            if tenant_id:
+                tenant_sql, tenant_params = _tenant_where_clause(tenant_id, alias="le")
                 cursor = await conn.execute(
-                    """
+                    f"""
                     SELECT
                         SUM(CASE WHEN so.status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
                         SUM(CASE WHEN so.status = 'in_flight' THEN 1 ELSE 0 END) AS in_flight_count,
@@ -330,9 +392,9 @@ class OutboxWorker:
                         SUM(CASE WHEN so.status = 'failed' THEN 1 ELSE 0 END) AS failed_count
                     FROM sync_outbox so
                     INNER JOIN ledger_events le ON le.event_id = so.event_id
-                    WHERE le.store_id = ?
+                    WHERE {tenant_sql}
                     """,
-                    (store_id,),
+                    tenant_params,
                 )
             else:
                 cursor = await conn.execute(

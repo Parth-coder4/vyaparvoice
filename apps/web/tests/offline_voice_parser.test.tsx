@@ -102,6 +102,102 @@ describe("Frontend Offline Hinglish & Devanagari Voice Parser", () => {
     expect(res.deltas.length).toBe(0);
     expect(res.tts_reply_hi).toContain("Out of Stock");
   });
+
+  it("matches Devanagari Itrachem capsule/tablet as loose single units with price_basis_qty math", () => {
+    const medCatalog = [
+      {
+        sku_id: "SKU-OCR-ITRACHEM",
+        mode: "medical" as const,
+        name: "ITRACHEM 200 CAP",
+        hinglish_aliases: ["itrachem 200 cap"],
+        salt_name: "",
+        schedule_class: "H" as const,
+        base_unit: "tab" as const,
+        pack_unit: "strip" as const,
+        pack_size: 10,
+        mrp_paise: 23625,
+        price_basis_qty: 10,
+        cost_paise: 5800,
+        gst_rate_bps: 500,
+        warranty_months: 0,
+        barcode: "",
+        reorder_level: 10,
+        velocity_score: 80,
+        stock_base_qty: 10,
+        batches: [],
+      },
+      {
+        sku_id: "SKU-OCR-ITRACIP",
+        mode: "medical" as const,
+        name: "ITRACIP 200TAB 10*",
+        hinglish_aliases: ["itracip 200tab 10*"],
+        salt_name: "",
+        schedule_class: "H" as const,
+        base_unit: "tab" as const,
+        pack_unit: "strip" as const,
+        pack_size: 10,
+        mrp_paise: 23625,
+        price_basis_qty: 10,
+        cost_paise: 9700,
+        gst_rate_bps: 500,
+        warranty_months: 0,
+        barcode: "",
+        reorder_level: 10,
+        velocity_score: 75,
+        stock_base_qty: 10,
+        batches: [],
+      },
+    ];
+
+    const twoCaps = parseOfflineTranscript("दो इट्रैकैम कैप्सूल जोड़ो", "medical", { catalog: medCatalog });
+    expect(twoCaps.deltas).toHaveLength(1);
+    expect(twoCaps.deltas[0].sku_id).toBe("SKU-OCR-ITRACHEM");
+    expect(twoCaps.deltas[0].qty_input).toBe(2);
+    expect(twoCaps.deltas[0].unit_input).toBe("tab");
+    expect(twoCaps.deltas[0].qty_base).toBe(2);
+    expect(twoCaps.deltas[0].unit_price_paise).toBe(2363);
+    expect(twoCaps.deltas[0].line_total_paise).toBe(4725);
+
+    const oneTab = parseOfflineTranscript("इट्रैकैम टैबलेट", "medical", { catalog: medCatalog });
+    expect(oneTab.deltas).toHaveLength(1);
+    expect(oneTab.deltas[0].sku_id).toBe("SKU-OCR-ITRACHEM");
+    expect(oneTab.deltas[0].qty_input).toBe(1);
+    expect(oneTab.deltas[0].unit_input).toBe("tab");
+    expect(oneTab.deltas[0].line_total_paise).toBe(2363);
+
+    const oneCapWithStrength = parseOfflineTranscript("itrachem 200 capsule", "medical", { catalog: medCatalog });
+    expect(oneCapWithStrength.deltas).toHaveLength(1);
+    expect(oneCapWithStrength.deltas[0].sku_id).toBe("SKU-OCR-ITRACHEM");
+    expect(oneCapWithStrength.deltas[0].qty_input).toBe(1);
+    expect(oneCapWithStrength.deltas[0].line_total_paise).toBe(2363);
+
+    const gluedTwoCaps = parseOfflineTranscript("do itrachem200 cap", "medical", { catalog: medCatalog });
+    expect(gluedTwoCaps.deltas).toHaveLength(1);
+    expect(gluedTwoCaps.deltas[0].sku_id).toBe("SKU-OCR-ITRACHEM");
+    expect(gluedTwoCaps.deltas[0].qty_input).toBe(2);
+    expect(gluedTwoCaps.deltas[0].unit_input).toBe("tab");
+    expect(gluedTwoCaps.deltas[0].line_total_paise).toBe(4725);
+
+    const gluedFuzzy = parseOfflineTranscript("do itracam200 cap", "medical", { catalog: medCatalog });
+    expect(gluedFuzzy.deltas).toHaveLength(1);
+    expect(gluedFuzzy.deltas[0].sku_id).toBe("SKU-OCR-ITRACHEM");
+    expect(gluedFuzzy.deltas[0].qty_input).toBe(2);
+    expect(gluedFuzzy.deltas[0].line_total_paise).toBe(4725);
+
+    const kiranaSavedMed = [{ ...medCatalog[0], mode: "kirana" as const }];
+    const crossModeMatch = parseOfflineTranscript("do itrachem200 cap", "kirana", { catalog: kiranaSavedMed });
+    expect(crossModeMatch.deltas).toHaveLength(1);
+    expect(crossModeMatch.deltas[0].sku_id).toBe("SKU-OCR-ITRACHEM");
+
+    const twoStrips = parseOfflineTranscript("दो पत्ता इट्रैकैम", "medical", { catalog: medCatalog });
+    expect(twoStrips.deltas).toHaveLength(1);
+    expect(twoStrips.deltas[0].sku_id).toBe("SKU-OCR-ITRACHEM");
+    expect(twoStrips.deltas[0].qty_input).toBe(2);
+    expect(twoStrips.deltas[0].unit_input).toBe("strip");
+    expect(twoStrips.deltas[0].qty_base).toBe(20);
+    expect(twoStrips.deltas[0].unit_price_paise).toBe(23625);
+    expect(twoStrips.deltas[0].line_total_paise).toBe(47250);
+  });
 });
 
 describe("VoiceOrbDock Typing Input UI", () => {

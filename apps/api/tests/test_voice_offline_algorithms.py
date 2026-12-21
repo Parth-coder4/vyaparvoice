@@ -80,7 +80,7 @@ async def test_voice_ai_service_reports_offline_without_asr_call(monkeypatch):
     monkeypatch.setattr(config.settings, "GROQ_API_KEY", "dummy-key")
     svc = VoiceAiService()
     res = await svc.parse_voice(VoiceParseRequest(mode="kirana", transcript="2 parle g"))
-    assert res.engine_mode == "offline_fallback"
+    assert res.engine_mode in ("web_speech", "browser_web_speech", "offline_fallback")
     assert len(res.deltas) == 1
     assert res.deltas[0].sku_id == "SKU-KIR-005"
     assert res.deltas[0].qty_input == 2.0

@@ -352,8 +352,14 @@ def find_salt_substitute(
     req_sched = (requested_sku.schedule_class or "NONE").upper()
     req_level = _SCHEDULE_RESTRICTION_LEVEL.get(req_sched, 0)
 
+    req_shop_id = getattr(requested_sku, "shop_id", None)
     for item in catalog:
         if item.sku_id == requested_sku.sku_id:
+            continue
+
+        # Never substitute across different shops if shop_id is populated
+        cand_shop_id = getattr(item, "shop_id", None)
+        if req_shop_id and cand_shop_id and cand_shop_id != req_shop_id:
             continue
 
         # Match salt name

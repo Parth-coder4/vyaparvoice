@@ -3,11 +3,14 @@ node_modules/
 .pnp
 .pnp.js
 
-# Next.js build output
+# Next.js / TypeScript build output & cache
 .next/
 out/
+.turbo/
+.vercel/
+*.tsbuildinfo
 
-# Python / Virtual Envirionments / Caches
+# Python / Virtual Environments / Caches
 __pycache__/
 *.py[cod]
 *$py.class
@@ -36,9 +39,15 @@ wheels/
 
 # Testing & coverage
 .pytest_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 .nyc_output/
+coverage/
+playwright-report/
+test-results/
+selftest_validate.py
+validate.py
 
 # SQLite databases & temp files
 *.sqlite
@@ -53,11 +62,18 @@ graphify-out/.graphify_*
 
 # Environment variables & secrets
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
 *.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets/
+
+# Temp & backup files
+*.bak
+*.tmp
 
 # IDE & Editor configs
 .vscode/
@@ -67,6 +83,29 @@ graphify-out/.graphify_*
 .DS_Store
 Thumbs.db
 
+# AI Agent / IDE / Assistant metadata (never commit)
+.antigravity/
+.agent/
+.agents/
+.gemini/
+.claude/
+.cursor/
+.cursorrules
+.windsurf/
+.windsurfrules
+.aider*
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+Gemini.md.txt
+COPILOT.md
+.github/copilot-instructions.md
+plan_state.json
+docs/STATUS.json
+design-reference/
+graphify-out/
+scratch/
+
 # Logs
 logs
 *.log
@@ -75,9 +114,3 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
-
-Gemini.md.txt
-plan_state.json
-design-reference/
-graphify-out/
-.ruff_cache/

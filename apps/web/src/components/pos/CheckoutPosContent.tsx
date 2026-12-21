@@ -421,8 +421,11 @@ export function CheckoutPosContent({
     toggleListening,
     parseTranscript,
     handleChipClick,
+    engineMode,
     isOfflineFallback,
     latencyMs,
+    rmsLevel,
+    audioStatus,
     error: voiceError,
   } = useVoiceOrb({
     mode: activeMode,
@@ -896,6 +899,9 @@ export function CheckoutPosContent({
         transcript={transcript}
         mode={activeMode}
         error={voiceError}
+        rmsLevel={rmsLevel}
+        audioStatus={audioStatus}
+        engineMode={engineMode}
         onChipClick={(chip) => handleChipClick(chip, cartItems)}
         onSubmitTranscript={(text) => parseTranscript(text, cartItems)}
         onToggleListening={toggleListening}

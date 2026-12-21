@@ -266,7 +266,9 @@ describe("FEAT-5: Inventory Radar, Udhaar Khata, and Cryptographic Hash Receipt"
 
   describe("4. Khata Customer Search, Balance in Rupees, and 1-Tap WhatsApp Reminder (E13)", () => {
     it("renders KhataList with customer accounts, rupee balances, and search input", () => {
-      const html = ReactDOMServer.renderToString(<KhataList />);
+      const html = ReactDOMServer.renderToString(
+        <KhataList customers={DEFAULT_KHATA_CUSTOMERS} />
+      );
 
       expect(html).toContain("Customer Udhaar Khatas");
       expect(html).toContain('aria-label="Search customer Khatas"');
@@ -293,7 +295,7 @@ describe("FEAT-5: Inventory Radar, Udhaar Khata, and Cryptographic Hash Receipt"
     it("renders 1-tap WhatsApp reminder button with accessible aria-label (E13)", () => {
       const onSendReminder = vi.fn();
       const html = ReactDOMServer.renderToString(
-        <KhataList onSendReminder={onSendReminder} />
+        <KhataList customers={DEFAULT_KHATA_CUSTOMERS} onSendReminder={onSendReminder} />
       );
 
       expect(html).toContain("Remind (₹340.00)");
@@ -320,7 +322,11 @@ describe("FEAT-5: Inventory Radar, Udhaar Khata, and Cryptographic Hash Receipt"
   describe("5. SHA-256 Hash Chain Verification & Outbox Sync Status (E14, E16)", () => {
     it("renders collapsible SHA-256 Immutable Event Log with aria-expanded toggle", () => {
       const htmlOpen = ReactDOMServer.renderToString(
-        <HashAuditAccordion initialOpen={true} />
+        <HashAuditAccordion
+          initialOpen={true}
+          events={DEFAULT_LEDGER_EVENTS}
+          outboxStatus={{ pending_count: 0, synced_count: 3, failed_count: 0 }}
+        />
       );
 
       expect(htmlOpen).toContain("SHA-256 Immutable Event Log");
@@ -348,13 +354,15 @@ describe("FEAT-5: Inventory Radar, Udhaar Khata, and Cryptographic Hash Receipt"
 
       // Closed state has aria-expanded="false"
       const htmlClosed = ReactDOMServer.renderToString(
-        <HashAuditAccordion initialOpen={false} />
+        <HashAuditAccordion initialOpen={false} events={DEFAULT_LEDGER_EVENTS} />
       );
       expect(htmlClosed).toContain('aria-expanded="false"');
     });
 
     it("displays Verify Chain button and 100% Intact verification badge", () => {
-      const html = ReactDOMServer.renderToString(<HashAuditAccordion initialOpen={true} />);
+      const html = ReactDOMServer.renderToString(
+        <HashAuditAccordion initialOpen={true} events={DEFAULT_LEDGER_EVENTS} />
+      );
 
       expect(html).toContain("Verify Chain");
       expect(html).toContain('aria-label="Verify SHA-256 hash chain cryptographic integrity"');
@@ -462,20 +470,17 @@ describe("FEAT-5: Inventory Radar, Udhaar Khata, and Cryptographic Hash Receipt"
   });
 
   describe("7. Full Udhaar Ledger (Tab 4) Page Integration", () => {
-    it("renders UdhaarLedgerPage with KhataList, HashAuditAccordion, ThermalReceiptCard, and fixed bottom navigation", () => {
+    it("renders UdhaarLedgerPage empty by default without hardcoded Raju Sharma or Mahalaxmi rows", () => {
       const html = ReactDOMServer.renderToString(<UdhaarLedgerPage />);
 
       // Page Title
       expect(html).toContain("Udhaar Ledger &amp; Hash Receipt");
 
-      // All 3 primary components present
+      // Core sections present without hardcoded demo history
       expect(html).toContain("Customer Udhaar Khatas");
       expect(html).toContain("SHA-256 Immutable Event Log");
-      expect(html).toContain("Thermal Voucher Output");
-
-      // Raju Sharma reconciled balance
-      expect(html).toContain("Prev Due ₹246.00 + Today ₹94.00 = ₹340.00 Due");
-      expect(html).toContain("₹340.00");
+      expect(html).not.toContain("Mahalaxmi Inv-8821");
+      expect(html).not.toContain("Prev Due ₹246.00 + Today ₹94.00 = ₹340.00 Due");
 
       // Bottom nav on Tab 4
       expect(html).toContain('aria-label="Main Navigation"');

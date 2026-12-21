@@ -164,23 +164,17 @@ describe("INTEG-1: Fullstack Integration Smoke Test Suite", () => {
   });
 
   describe("4. Tab 4: Udhaar Ledger & Hash Receipt (/ledger) Smoke & Verification", () => {
-    it("renders Khata list, Raju Sharma due reconciliation, and SHA-256 Hash Audit Accordion", () => {
+    it("renders clean empty Khata list and SHA-256 Hash Audit Accordion without hardcoded demo history", () => {
       currentPathname = "/ledger";
       const html = ReactDOMServer.renderToString(<UdhaarLedgerPage />);
 
-      // Search Khatas & customer list
+      // Search Khatas & SHA-256 Hash Audit Accordion
       expect(html).toContain("Udhaar Ledger");
-      expect(html).toContain("Raju Sharma");
-      expect(html).toContain("340"); // Total due: prev Rs 246 + today Rs 94 = Rs 340
-
-      // SHA-256 Hash Audit Accordion
       expect(html).toContain("SHA-256 Immutable Event Log");
       expect(html).toContain("Cryptographic Hash Chain");
       expect(html).toContain("Synced");
-
-      // Dual-Track Receipt
-      expect(html).toContain("Pakka GST");
-      expect(html).toContain("Estimate Slip");
+      expect(html).not.toContain("Mahalaxmi Inv-8821");
+      expect(html).not.toContain("Prev Due ₹246.00 + Today ₹94.00");
     });
   });
 
@@ -230,15 +224,16 @@ describe("INTEG-1: Fullstack Integration Smoke Test Suite", () => {
       expect(html).toContain("Hinglish Checkout");
     });
 
-    it("renders LoginPage with 0/4 PIN dots and OTP channel options", () => {
+    it("renders LoginPage with Continue with Google primary CTA and subtle Try Demo Mode button (no OTP UI)", () => {
       currentPathname = "/login";
       const html = ReactDOMServer.renderToString(<LoginPage />);
-      expect(html).toContain("Shree Ganesh Retail and Medical");
-      expect(html).toContain("100% Offline SQLite Auth - Zero Lag");
-      expect(html).toContain("Send WhatsApp");
-      expect(html).toContain("Send via SMS");
-      // demoHint is set by backend response after OTP send; at initial render shows "Resend available"
-      expect(html).toContain("Resend available");
+      expect(html).toContain("btn-google-signin");
+      expect(html).toContain("Continue with Google");
+      expect(html).toContain("btn-try-demo");
+      expect(html).toContain("Try Demo Mode");
+      expect(html).not.toContain("Send WhatsApp");
+      expect(html).not.toContain("Send via SMS");
+      expect(html).not.toContain("Resend available");
     });
   });
 

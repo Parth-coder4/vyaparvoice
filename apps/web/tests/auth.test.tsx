@@ -1,5 +1,8 @@
+// @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import * as React from "react";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import ReactDOMServer from "react-dom/server";
 
 vi.hoisted(() => {
@@ -21,6 +24,8 @@ import { useAuthStore } from "@/store/authStore";
 
 describe("VyaparVoice Merchant Auth & Store Setup Gate (AUTH-1)", () => {
   beforeEach(() => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    localStorage.clear();
     // Reset auth store before each test
     useAuthStore.setState({
       token: null,
@@ -33,6 +38,7 @@ describe("VyaparVoice Merchant Auth & Store Setup Gate (AUTH-1)", () => {
       setupComplete: true,
       isAuthenticated: false,
       storeProfile: null,
+      lastLoggedInShop: null,
       authMethod: "otp",
       phone: "98230 41198",
       demoHint: "Demo OTP: 1234 | Resend in 30s",
@@ -106,22 +112,16 @@ describe("VyaparVoice Merchant Auth & Store Setup Gate (AUTH-1)", () => {
     });
   });
 
-  describe("2. Merchant Quick Login Page Render & UX Ledger Compliance", () => {
-    it("renders required counter identity and offline microcopy", () => {
+  describe("2. Merchant Google Sign-In Page Render & UX Ledger Compliance", () => {
+    it("renders VyaparVoice branding and Google Sign-In primary CTA with >= 48px touch target", () => {
       const html = ReactDOMServer.renderToString(<LoginPage />);
 
-      // Microcopy: Shree Ganesh Retail and Medical | Counter #1 | EDL-POS-JAIPUR-04
-      expect(html).toContain("Shree Ganesh Retail and Medical");
-      expect(html).toContain("Counter #1");
-      expect(html).toContain("EDL-POS-JAIPUR-04");
-      expect(html).toContain("Shree Ganesh Retail and Medical | Counter #1 | EDL-POS-JAIPUR-04");
-
-      // Microcopy: 100% Offline SQLite Auth - Zero Lag
-      expect(html).toContain("100% Offline SQLite Auth - Zero Lag");
-
-      // Segmented control tabs
-      expect(html).toContain("WhatsApp / SMS OTP");
-      expect(html).toContain("4-Digit Offline PIN");
+      expect(html).toContain("VyaparVoice");
+      expect(html).toContain("v2.0");
+      expect(html).toContain("Continue with Google");
+      expect(html).toContain('data-testid="btn-google-signin"');
+      expect(html).toContain("min-h-[48px]");
+      expect(html).toContain("Isolated multi-tenant cloud sync");
     });
 
     it("strictly excludes voiceprint and biometric elements (Constraint C1)", () => {
@@ -133,35 +133,37 @@ describe("VyaparVoice Merchant Auth & Store Setup Gate (AUTH-1)", () => {
       expect(html.toLowerCase()).not.toContain("voiceprint_lock");
     });
 
-    it("renders 4 OTP digit boxes with explicit aria-labels and phone number field", () => {
+    it("renders subtle Try Demo Mode button when demo mode is enabled and omits legacy OTP controls", () => {
       const html = ReactDOMServer.renderToString(<LoginPage />);
 
-      expect(html).toContain('aria-label="OTP digit 1"');
-      expect(html).toContain('aria-label="OTP digit 2"');
-      expect(html).toContain('aria-label="OTP digit 3"');
-      expect(html).toContain('aria-label="OTP digit 4"');
-      expect(html).toContain("Send WhatsApp");
-      expect(html).toContain("Send via SMS");
-      // demoHint is populated after backend /auth/otp/send responds with demo_hint;
-      // at initial SSR render (before OTP is sent) it shows "Resend available".
-      expect(html).toContain("Resend available");
+      expect(html).toContain('data-testid="btn-google-signin"');
+      expect(html).toContain('data-testid="btn-try-demo"');
+      expect(html).toContain("Try Demo Mode");
+      expect(html).not.toContain("Send WhatsApp");
+      expect(html).not.toContain("Send via SMS");
     });
   });
 
   describe("3. Auth Store Logic: OTP 1234, PIN, and Invalid Code Rejection", () => {
     it("verifies demo OTP 1234 successfully and creates active session", async () => {
-      const store = useAuthStore.getState();
-      expect(store.isAuthenticated).toBe(false);
+      const originalFetch = global.fetch;
+      global.fetch = vi.fn().mockRejectedValue(new Error("offline"));
+      try {
+        const store = useAuthStore.getState();
+        expect(store.isAuthenticated).toBe(false);
 
-      const session = await store.verifyOtp("9829012345", "1234");
-      expect(session.store_id).toBe("STORE-001");
-      expect(session.counter_label).toBe("Counter #1");
-      expect(session.setup_complete).toBe(true);
+        const session = await store.verifyOtp("9829012345", "1234");
+        expect(session.store_id).toBe("STORE-001");
+        expect(session.counter_label).toBe("Counter #1");
+        expect(session.setup_complete).toBe(true);
 
-      const state = useAuthStore.getState();
-      expect(state.isAuthenticated).toBe(true);
-      expect(state.token).not.toBeNull();
-      expect(state.error).toBeNull();
+        const state = useAuthStore.getState();
+        expect(state.isAuthenticated).toBe(true);
+        expect(state.token).not.toBeNull();
+        expect(state.error).toBeNull();
+      } finally {
+        global.fetch = originalFetch;
+      }
     });
 
     it("rejects invalid OTP code and sets error message in store", async () => {
@@ -193,11 +195,17 @@ describe("VyaparVoice Merchant Auth & Store Setup Gate (AUTH-1)", () => {
     });
 
     it("verifies offline PIN 1234 successfully and unlocks counter", async () => {
-      const store = useAuthStore.getState();
-      const session = await store.verifyPin("9829012345", "1234");
+      const originalFetch = global.fetch;
+      global.fetch = vi.fn().mockRejectedValue(new Error("offline"));
+      try {
+        const store = useAuthStore.getState();
+        const session = await store.verifyPin("9829012345", "1234");
 
-      expect(session.store_id).toBe("STORE-001");
-      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+        expect(session.store_id).toBe("STORE-001");
+        expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      } finally {
+        global.fetch = originalFetch;
+      }
     });
 
     it("rejects invalid offline PIN and surfaces error in store", async () => {
@@ -256,6 +264,102 @@ describe("VyaparVoice Merchant Auth & Store Setup Gate (AUTH-1)", () => {
       expect(state.shopName).toBe("Shree Ganesh Retail and Medical (Updated)");
       expect(state.city).toBe("Jaipur Central");
       expect(state.activeMode).toBe("medical");
+    });
+  });
+
+  describe("5. Remembered Last Logged-in Shop Metadata Persistence", () => {
+    it("persists and clears lastLoggedInShop in localStorage cleanly when hydrated into authStore", () => {
+      const remembered = {
+        store_id: "STORE-001",
+        shop_name: "demo shop",
+        city: "Jaipur",
+        phone: "9829012345",
+        counter_label: "Counter #1",
+        device_key: "EDL-POS-JAIPUR-04",
+        active_mode: "medical" as const,
+      };
+      localStorage.setItem("vyaparvoice_last_shop", JSON.stringify(remembered));
+      useAuthStore.setState({
+        token: null,
+        isAuthenticated: false,
+        storeId: "",
+        shopName: "",
+        city: "",
+        phone: "",
+        lastLoggedInShop: null,
+      });
+
+      useAuthStore.getState().initAuth();
+      expect(useAuthStore.getState().lastLoggedInShop).toEqual(remembered);
+
+      useAuthStore.getState().forgetLastShop();
+      expect(useAuthStore.getState().lastLoggedInShop).toBeNull();
+      expect(localStorage.getItem("vyaparvoice_last_shop")).toBeNull();
+    });
+
+    it("preserves lastLoggedInShop on logout while clearing auth state, and clears on forgetLastShop", () => {
+      const remembered = {
+        store_id: "STORE-ABC1234567",
+        shop_name: "Singhal Meds",
+        city: "Jaipur",
+        phone: "9811112345",
+        counter_label: "Counter #1",
+        device_key: "EDL-POS-JAIPUR-04",
+        active_mode: "medical" as const,
+      };
+      useAuthStore.setState({
+        token: "jwt-token-xyz",
+        isAuthenticated: true,
+        storeId: remembered.store_id,
+        shopName: remembered.shop_name,
+        city: remembered.city,
+        phone: remembered.phone,
+        lastLoggedInShop: remembered,
+      });
+
+      useAuthStore.getState().logout();
+      const afterLogout = useAuthStore.getState();
+      expect(afterLogout.token).toBeNull();
+      expect(afterLogout.isAuthenticated).toBe(false);
+      expect(afterLogout.storeId).toBe("");
+      expect(afterLogout.shopName).toBe("");
+      expect(afterLogout.phone).toBe("");
+      expect(afterLogout.lastLoggedInShop).toEqual(remembered);
+
+      useAuthStore.getState().forgetLastShop();
+      expect(useAuthStore.getState().lastLoggedInShop).toBeNull();
+      expect(localStorage.getItem("vyaparvoice_last_shop")).toBeNull();
+    });
+
+    it("persists non-sensitive lastLoggedInShop metadata (no PIN or token) on verifyPin", async () => {
+      const originalFetch = global.fetch;
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        json: async () => ({
+          token: "secret-jwt-123",
+          store_id: "STORE-NEW1234567",
+          counter_label: "Counter #1",
+          device_key: "EDL-POS-JAIPUR-04",
+          active_mode: "medical",
+          setup_complete: true,
+        }),
+      });
+
+      try {
+        await useAuthStore.getState().verifyPin("9822212345", "5678");
+        const saved = useAuthStore.getState().lastLoggedInShop;
+        expect(saved).not.toBeNull();
+        expect(saved?.store_id).toBe("STORE-NEW1234567");
+        expect(saved?.phone).toBe("9822212345");
+        const rawStored = localStorage.getItem("vyaparvoice_last_shop") || "";
+        expect(rawStored).toContain("STORE-NEW1234567");
+        expect(rawStored).not.toContain("5678");
+        expect(rawStored).not.toContain("secret-jwt-123");
+      } finally {
+        global.fetch = originalFetch;
+      }
     });
   });
 });

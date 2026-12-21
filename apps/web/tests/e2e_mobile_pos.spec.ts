@@ -116,9 +116,9 @@ describe("E2E Mobile POS Specification Suite (Ticket QA-1)", () => {
       );
       expect(cartHtml).toContain("pb-44");
 
-      // Tab 2: Stock Intake requires pb-40 clearance
+      // Tab 2: Stock Intake requires pb-44 clearance above Voice Orb & bottom nav
       const stockHtml = ReactDOMServer.renderToString(React.createElement(StockIntakePage, null));
-      expect(stockHtml).toContain("pb-40");
+      expect(stockHtml).toContain("pb-44");
 
       // Tab 3: Inventory Radar requires pb-24 clearance
       const radarHtml = ReactDOMServer.renderToString(React.createElement(InventoryRadarPage, null));

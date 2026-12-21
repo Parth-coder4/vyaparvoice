@@ -296,35 +296,13 @@ describe("Voice Audio Fallback & Browser Routing (useVoiceOrb + VoiceOrbDock)", 
       expect(pickSupportedAudioMime()).toBe("audio/webm;codecs=opus");
     });
 
-    it("uses SpeechRecognition on desktop Chrome and falls back to MediaRecorder on network error", async () => {
-      const srInstances: any[] = [];
-      class MockSpeechRecognition {
-        lang = "";
-        interimResults = false;
-        continuous = false;
-        maxAlternatives = 1;
-        onstart: (() => void) | null = null;
-        onresult: ((e: any) => void) | null = null;
-        onerror: ((e: any) => void) | null = null;
-        onend: (() => void) | null = null;
-        start = vi.fn(() => {
-          this.onstart?.();
-        });
-        stop = vi.fn();
-        abort = vi.fn();
-        constructor() {
-          srInstances.push(this);
-        }
-      }
-      (window as any).SpeechRecognition = MockSpeechRecognition;
-      (window as any).webkitSpeechRecognition = undefined;
-
+    it("uses universal MediaRecorder path on desktop Chrome so audio is sent directly to backend ASR", async () => {
       const trackStop = vi.fn();
       const getUserMedia = vi.fn(async () => ({
         getTracks: () => [{ stop: trackStop }],
       }));
       setNavigatorProps({ getUserMedia });
-      const { MockMediaRecorder } = createMockMediaRecorderClass();
+      const { MockMediaRecorder, instances } = createMockMediaRecorderClass();
       (globalThis as any).MediaRecorder = MockMediaRecorder;
 
       await act(async () => {
@@ -335,16 +313,8 @@ describe("Voice Audio Fallback & Browser Routing (useVoiceOrb + VoiceOrbDock)", 
         latestHook!.toggleListening();
       });
 
-      expect(srInstances).toHaveLength(1);
-      expect(srInstances[0].start).toHaveBeenCalledTimes(1);
-      expect(getUserMedia).not.toHaveBeenCalled();
-
-      // Simulate SpeechRecognition "network" error -> triggers MediaRecorder fallback
-      await act(async () => {
-        srInstances[0].onerror?.({ error: "network" });
-      });
-
       expect(getUserMedia).toHaveBeenCalledTimes(1);
+      expect(instances).toHaveLength(1);
       expect(latestHook!.isListening).toBe(true);
     });
   });
@@ -541,34 +511,17 @@ describe("Voice Audio Fallback & Browser Routing (useVoiceOrb + VoiceOrbDock)", 
       expect(onError).toHaveBeenCalledTimes(1);
     });
 
-    it("unlocks iOS speechSynthesis in toggleListening without cancelling the silent unlock utterance before getUserMedia", async () => {
+    it("calls getUserMedia synchronously inside toggleListening user gesture on iOS Safari", async () => {
       setNavigatorProps({
         userAgent:
           "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Version/17.5 Mobile/15E148 Safari/604.1",
       });
 
-      const speakMock = vi.fn();
-      const cancelMock = vi.fn();
-      Object.defineProperty(window, "speechSynthesis", {
-        value: {
-          speaking: false,
-          speak: speakMock,
-          cancel: cancelMock,
-        },
-        configurable: true,
+      const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] }));
+      setNavigatorProps({ getUserMedia });
+      const { MockMediaRecorder, instances } = createMockMediaRecorderClass({
+        supportedMimes: ["audio/mp4"],
       });
-      (globalThis as any).SpeechSynthesisUtterance = class {
-        text: string;
-        volume = 1;
-        constructor(t = "") {
-          this.text = t;
-        }
-      };
-
-      setNavigatorProps({
-        getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] })),
-      });
-      const { MockMediaRecorder } = createMockMediaRecorderClass();
       (globalThis as any).MediaRecorder = MockMediaRecorder;
 
       await act(async () => {
@@ -579,9 +532,10 @@ describe("Voice Audio Fallback & Browser Routing (useVoiceOrb + VoiceOrbDock)", 
         latestHook!.toggleListening();
       });
 
-      expect(speakMock).toHaveBeenCalledTimes(1);
-      expect(speakMock.mock.calls[0][0].volume).toBe(0);
-      expect(cancelMock).not.toHaveBeenCalled();
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+      expect(instances).toHaveLength(1);
+      expect(instances[0].mimeType).toBe("audio/mp4");
+      expect(latestHook!.isListening).toBe(true);
     });
   });
 

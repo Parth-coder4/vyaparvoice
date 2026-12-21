@@ -260,3 +260,105 @@ async def test_tampered_token_rejection():
         )
         assert res.status_code == 401
         assert res.json()["error"]["code"] == "UNAUTHORIZED"
+
+
+@pytest.mark.asyncio
+async def test_multi_account_registration_pin_only_and_complete_data_isolation(setup_auth_test_db):
+    """Two accounts with same last-4 phone digits get distinct isolated stores and PIN-only access."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        reg_a = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "phone": "9811112345",
+                "shop_name": "Alpha Medical",
+                "city": "Jaipur",
+                "primary_mode": "medical",
+                "pin": "4321",
+                "device_key": "DEV-SHARED-1",
+            },
+        )
+        assert reg_a.status_code == 201, reg_a.text
+        sess_a = reg_a.json()
+
+        reg_b = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "phone": "9822212345",
+                "shop_name": "Beta Kirana",
+                "city": "Kota",
+                "primary_mode": "kirana",
+                "pin": "8765",
+                "device_key": "DEV-SHARED-1",
+            },
+        )
+        assert reg_b.status_code == 201, reg_b.text
+        sess_b = reg_b.json()
+
+        # No last-4-digit store_id collision
+        assert sess_a["store_id"] != sess_b["store_id"]
+
+        # Duplicate phone rejected cleanly (409)
+        dup = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "phone": "9811112345",
+                "shop_name": "Evil Clone",
+                "city": "Delhi",
+                "primary_mode": "kirana",
+                "pin": "1111",
+            },
+        )
+        assert dup.status_code == 409
+        assert dup.json()["error"]["code"] == "PHONE_ALREADY_REGISTERED"
+
+        # Wrong PIN on Store A rejected (401)
+        bad_pin = await client.post(
+            "/api/v1/auth/verify",
+            json={"phone": "9811112345", "method": "pin", "code": "8765", "device_key": "DEV-SHARED-1"},
+        )
+        assert bad_pin.status_code == 401
+        assert bad_pin.json()["error"]["code"] == "INVALID_PIN"
+
+        # Correct Phone + PIN unlocks respective store
+        ok_a = await client.post(
+            "/api/v1/auth/verify",
+            json={"phone": "9811112345", "method": "pin", "code": "4321", "device_key": "DEV-SHARED-1"},
+        )
+        assert ok_a.status_code == 200
+        assert ok_a.json()["store_id"] == sess_a["store_id"]
+
+        # Stock intake in Store A is completely invisible to Store B
+        hdr_a = {"Authorization": f"Bearer {sess_a['token']}"}
+        hdr_b = {"Authorization": f"Bearer {sess_b['token']}"}
+        intake = await client.post(
+            "/api/v1/stock/intake/commit",
+            headers=hdr_a,
+            json={
+                "source": "ocr",
+                "mode": "medical",
+                "invoice_no": "INV-ALPHA-1",
+                "distributor_name": "Alpha Pharma",
+                "items": [
+                    {
+                        "sku_id": None,
+                        "sku_name": "ALPHA TAB 100",
+                        "qty": 5,
+                        "unit": "strip",
+                        "pack": "10TAB",
+                        "batch_no": "AL-01",
+                        "expiry_date": "2029-01-31",
+                        "hsn_code": "3004",
+                        "gst_rate_bps": 500,
+                        "mrp_paise": 5000,
+                        "cost_paise": 2000,
+                    }
+                ],
+            },
+        )
+        assert intake.status_code == 200, intake.text
+
+        skus_a = await client.get("/api/v1/catalog/skus", headers=hdr_a)
+        skus_b = await client.get("/api/v1/catalog/skus", headers=hdr_b)
+        assert len(skus_a.json()["items"]) == 1
+        assert skus_a.json()["items"][0]["name"] == "ALPHA TAB 100"
+        assert len(skus_b.json()["items"]) == 0

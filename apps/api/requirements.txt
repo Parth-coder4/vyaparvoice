@@ -1,0 +1,15 @@
+# VyaparVoice v2.0 FastAPI Backend Requirements
+# Render 512 MB Free Tier Safe — Zero heavy ML/CV packages.
+# Mirrors apps/api/pyproject.toml [project.dependencies].
+# Heavy ASR (Whisper/Indic) and OCR (RapidOCR/ONNX) run externally via
+# cloud REST APIs (Groq, Sarvam, Gemini) or optional HF Spaces workers.
+
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.7.0
+pydantic-settings>=2.2.0
+aiosqlite>=0.20.0
+httpx>=0.27.0
+PyJWT[crypto]>=2.8.0
+psycopg[binary]>=3.2.0
+psycopg_pool>=3.2.0

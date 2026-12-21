@@ -20,304 +20,32 @@ from apps.api.app.mocks.voice_ocr_stubs import (
     VoiceClarification,
 )
 from apps.api.app.services.catalog_service import SkuItem, SkuBatch
+from apps.api.app.services.hinglish_canonicalizer import transliterate_devanagari_to_latin
 
 
-# --- ZERO-DEPENDENCY DEVANAGARI TO LATIN HINGLISH TRANSLITERATOR ---
-
-_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९।॥", "0123456789,,")
-
-_DEV_INDEP_VOWELS = {
-    "अ": "a", "आ": "aa", "इ": "i", "ई": "ee", "उ": "u", "ऊ": "oo",
-    "ऋ": "ri", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "अं": "am", "अः": "ah",
-}
-
-_DEV_MATRAS = {
-    "ा": "aa", "ि": "i", "ी": "ee", "ु": "u", "ू": "oo",
-    "ृ": "ri", "े": "e", "ै": "ai", "ो": "o", "ौ": "au",
-    "ं": "n", "ँ": "n", "ः": "h", "्": "", "़": "",
-}
-
-_DEV_CONSONANTS = {
-    "क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "ng",
-    "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "ny",
-    "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
-    "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n",
-    "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m",
-    "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh",
-    "ष": "sh", "स": "s", "ह": "h",
-    "क़": "q", "ख़": "kh", "ग़": "gh", "ज़": "z", "ड़": "d", "ढ़": "dh", "फ़": "f",
-    "ऑ": "o", "ॉ": "o", "ऍ": "e", "ॅ": "e",
-}
-
-_DEV_WORD_OVERRIDES = {
-    "और": "aur",
-    "तथा": "tatha",
-    "चीनी": "chini",
-    "शक्कर": "sakkar",
-    "नारियल": "nariyal",
-    "तेल": "tel",
-    "नमक": "namak",
-    "आटा": "aata",
-    "मैगी": "maggi",
-    "पार्ले": "parle",
-    "बिस्किट": "biscuit",
-    "चाय": "chai",
-    "पत्ती": "patti",
-    "पाव": "paav",
-    "आधा": "aadha",
-    "आधी": "aadhi",
-    "डेढ़": "dedh",
-    "ढाई": "dhai",
-    "सवा": "sava",
-    "पौने": "paune",
-    "एक": "ek",
-    "दो": "do",
-    "तीन": "teen",
-    "चार": "chaar",
-    "पांच": "paanch",
-    "पाँच": "paanch",
-    "छह": "chhah",
-    "सात": "saat",
-    "आठ": "aath",
-    "नौ": "nau",
-    "दस": "das",
-    "पंद्रह": "pandrah",
-    "बीस": "bees",
-    "तीस": "tees",
-    "चालीस": "chaalis",
-    "पचास": "pachaas",
-    "सौ": "sau",
-    "हजार": "hazaar",
-    "हज़ार": "hazaar",
-    "किलो": "kilo",
-    "ग्राम": "gram",
-    "लीटर": "litre",
-    "मीटर": "meter",
-    "गोली": "goli",
-    "गोलियां": "goliya",
-    "पत्ता": "patta",
-    "पेटी": "peti",
-    "पैकेट": "packet",
-    "वाला": "wala",
-    "वाली": "wali",
-    "वाले": "wale",
-    "रुपये": "rupaye",
-    "रुपए": "rupaye",
-    "खाते": "khate",
-    "खाता": "khata",
-    "उधार": "udhaar",
-    "बाकी": "baki",
-    "में": "mein",
-    "मे": "mein",
-    "के": "ke",
-    "का": "ka",
-    "की": "ki",
-    "हटा": "hata",
-    "हटाओ": "hatao",
-    "निकाल": "nikal",
-    "वापस": "wapas",
-    "नहीं": "nahi",
-    "नही": "nahi",
-    "करो": "karo",
-    "दो": "do",
-    "तार": "taar",
-    "सरसों": "sarso",
-    "सरसो": "sarso",
-    "कैश": "cash",
-    "नकद": "cash",
-    "यूपीआई": "upi",
-    "राजू": "raju",
-    # Devanagari brand, abbreviation, unit, and command overrides for Whisper language="hi"
-    "फिनोलेक्स": "finolex",
-    "फिनोलैक्स": "finolex",
-    "फ़िनोलेक्स": "finolex",
-    "हैवेल्स": "havells",
-    "हेवेल्स": "havells",
-    "हैवल्स": "havells",
-    "एमसीबी": "mcb",
-    "एमसीवी": "mcb",
-    "कैलपोल": "calpol",
-    "कालपोल": "calpol",
-    "कलपोल": "calpol",
-    "ऑगमेंटिन": "augmentin",
-    "ऑग्मेंटिन": "augmentin",
-    "आग्मेंटिन": "augmentin",
-    "अगमेंटिन": "augmentin",
-    "डुओ": "duo",
-    "डोलो": "dolo",
-    "अज़ीथ्रल": "azithral",
-    "अजिथ्रल": "azithral",
-    "अजीथ्रल": "azithral",
-    "एज़ीथ्रल": "azithral",
-    "एजिथ्रल": "azithral",
-    "अमोक्सिसिलिन": "amoxicillin",
-    "एमॉक्सिसिलिन": "amoxicillin",
-    "डीटी": "dt",
-    "आशीर्वाद": "aashirvaad",
-    "आशिर्वाद": "aashirvaad",
-    "कॉमबिफ्लैम": "combiflam",
-    "कॉम्बिफ्लैम": "combiflam",
-    "कोम्बिफ्लैम": "combiflam",
-    "पैन": "pan",
-    "पेन": "pan",
-    "सेटिरिज़िन": "cetirizine",
-    "सेटिरिज़ीन": "cetirizine",
-    "सेटीरिजिन": "cetirizine",
-    "सेट्रिज़िन": "cetirizine",
-    "सिट्रिज़िन": "cetirizine",
-    "एम्प": "amp",
-    "एम्प्स": "amp",
-    "एम्पियर": "amp",
-    "एमएम": "mm",
-    "केजी": "kg",
-    "एमजी": "mg",
-    "एमएल": "ml",
-    "एलईडी": "led",
-    "फिलिप्स": "philips",
-    "फ़िलिप्स": "philips",
-    "बल्ब": "bulb",
-    "वॉट": "w",
-    "वाट": "w",
-    "एंकर": "anchor",
-    "ऐंकर": "anchor",
-    "रोमा": "roma",
-    "स्विच": "switch",
-    "सॉकेट": "socket",
-    "साकेट": "socket",
-    "क्रॉम्पटन": "crompton",
-    "क्रोम्पटन": "crompton",
-    "पंखा": "pankha",
-    "फैन": "fan",
-    "वायर": "wire",
-    "कॉइल": "coil",
-    "कॉयल": "coil",
-    "टाटा": "tata",
-    "फॉर्च्यून": "fortune",
-    "पैराशूट": "parachute",
-    "मधुर": "madhur",
-    "शुगर": "sugar",
-    "रेड": "red",
-    "लेबल": "label",
-    "जी": "ji",
-    "पार्ले-जी": "parle g",
-    "बिस्कुट": "biscuit",
-    "छोटा": "chhota",
-    "छोटी": "chhoti",
-    "स्ट्रिप": "strip",
-    "स्ट्रिप्स": "strips",
-    "पत्ते": "patte",
-    "टैब": "tab",
-    "टैब्स": "tabs",
-    "टैबलेट": "tablet",
-    "टैबलेट्स": "tablets",
-    "पीस": "pcs",
-    "नग": "nag",
-    "सोलह": "solah",
-    "बत्तीस": "battis",
-    "साढ़े": "sadhe",
-    "साढे": "sadhe",
-    "पौन": "paun",
-    "ग्यारह": "gyarah",
-    "बारह": "baarah",
-    "तेरह": "terah",
-    "चौदह": "chaudah",
-    "सत्रह": "satrah",
-    "अठारह": "atharah",
-    "उन्नीस": "unnees",
-    "पच्चीस": "pachees",
-    "साठ": "saath",
-    "सत्तर": "sattar",
-    "पचहत्तर": "pachattar",
-    "अस्सी": "assi",
-    "नब्बे": "nabbe",
-    "काट": "kaat",
-    "दे": "de",
-    "जोड़ो": "jodo",
-    "बदलो": "badlo",
-    "चाहिए": "chahiye",
-    "दीजिए": "dijiye",
-    "दीजिये": "dijiye",
-    "लिख": "likh",
-    "नाम": "naam",
-    "अनडू": "undo",
-    "अंडू": "undo",
-    "गलत": "galat",
-    "हो": "ho",
-    "गया": "gaya",
-}
-
-
-def transliterate_devanagari_to_latin(text: str) -> str:
+def indic_phonetic_key(text: str) -> str:
     """
-    Zero-dependency Devanagari -> Latin Hinglish transliterator.
-    Preserves ASCII characters while converting Devanagari words, digits, and danda.
+    Compute a compact, punctuation-free Indian Hinglish phonetic key.
+    Normalizes ph->f, w->v, z->j, sh->s, chh->ch, bh/dh/gh/kh/th->b/d/g/k/t,
+    ee/ii->i, oo/uu->u, collapses repeated characters, and strips punctuation/hyphens
+    so e.g. 'parle-g' == 'parle ji' == 'parleg'.
     """
     if not text:
-        return text
-    s = text.translate(_DEVANAGARI_DIGITS)
-    # Fast path: no Devanagari block characters
-    if not any("\u0900" <= ch <= "\u097F" for ch in s):
-        return s
-
-    tokens = re.split(
-        r"(\s+|[,\.;!?\-\(\):/]|(?<=[\x00-\x7F])(?=[\u0900-\u097F])|(?<=[\u0900-\u097F])(?=[\x00-\x7F]))",
-        s,
-    )
-    out_tokens: List[str] = []
-    for tok in tokens:
-        if not tok or not any("\u0900" <= ch <= "\u097F" for ch in tok):
-            out_tokens.append(tok)
-            continue
-        if tok in _DEV_WORD_OVERRIDES:
-            out_tokens.append(_DEV_WORD_OVERRIDES[tok])
-            continue
-
-        chars = list(tok)
-        res: List[str] = []
-        i = 0
-        n = len(chars)
-        while i < n:
-            ch = chars[i]
-            # Handle nukta combinations (e.g. क़, ज़, फ़)
-            if i + 1 < n and chars[i + 1] == "़":
-                combo = ch + "़"
-                if combo in _DEV_CONSONANTS:
-                    ch = combo
-                    i += 1
-            if ch in _DEV_INDEP_VOWELS:
-                res.append(_DEV_INDEP_VOWELS[ch])
-                i += 1
-            elif ch in _DEV_CONSONANTS:
-                res.append(_DEV_CONSONANTS[ch])
-                next_ch = chars[i + 1] if i + 1 < n else ""
-                if next_ch == "्":
-                    # Halant suppresses inherent 'a'
-                    i += 2
-                elif next_ch in _DEV_MATRAS:
-                    res.append(_DEV_MATRAS[next_ch])
-                    i += 2
-                    # Handle trailing anusvara/chandrabindu after matra
-                    if i < n and chars[i] in ("ं", "ँ"):
-                        res.append("n")
-                        i += 1
-                else:
-                    # Inherent 'a' except word-final consonant
-                    if i + 1 < n and chars[i + 1] in _DEV_CONSONANTS | _DEV_INDEP_VOWELS:
-                        res.append("a")
-                    i += 1
-            elif ch in _DEV_MATRAS:
-                res.append(_DEV_MATRAS[ch])
-                i += 1
-            else:
-                res.append(ch)
-                i += 1
-        out_tokens.append("".join(res))
-    out = "".join(out_tokens)
-    out = re.sub(r"\b(1\.5|2\.5|1200)\s+mm\b", r"\1mm", out)
-    out = re.sub(r"\b(16|32|6)\s+(?:amp|a)\b", r"\1a", out)
-    out = re.sub(r"\b(9)\s+(?:watt|w)\b", r"\1w", out)
-    out = re.sub(r"\b(10|650)\s+mg\b", r"\1mg", out)
-    return out
+        return ""
+    s = transliterate_devanagari_to_latin(text).lower().strip()
+    s = re.sub(r"\bparle\s*[-]?\s*(?:ji|jee)\b", "parle g", s)
+    s = re.sub(r"[^\w\s]", " ", s).replace("_", " ")
+    s = s.replace("chh", "ch")
+    s = s.replace("ph", "f")
+    s = s.replace("w", "v")
+    s = s.replace("z", "j")
+    s = s.replace("sh", "s")
+    s = re.sub(r"([bdgkt])h", r"\1", s)
+    s = re.sub(r"(?:ee|ii)+", "i", s)
+    s = re.sub(r"(?:oo|uu)+", "u", s)
+    s = re.sub(r"aa+", "a", s)
+    s = re.sub(r"(.)\1+", r"\1", s)
+    return re.sub(r"[^a-z0-9]", "", s)
 
 
 # --- PYDANTIC MODELS FOR MATCHER ---
@@ -903,6 +631,12 @@ class PhoneticMatcher:
         "goli": "tablet",
         "goliya": "tablet",
         "goliyan": "tablet",
+        "tab": "tablet",
+        "tabs": "tablet",
+        "cap": "tablet",
+        "caps": "tablet",
+        "capsule": "tablet",
+        "capsules": "tablet",
         "pankha": "fan",
         "batti": "bulb",
         "aata": "atta",
@@ -936,6 +670,7 @@ class PhoneticMatcher:
         (r"\baashirwad\b", "aashirvaad"),
         (r"\baasheerwaad\b", "aashirvaad"),
         (r"\bphynolex\b", "finolex"),
+        (r"\bfynolex\b", "finolex"),
         (r"\bphinolex\b", "finolex"),
         (r"\bphinoleks\b", "finolex"),
         (r"\bfinoleks\b", "finolex"),
@@ -944,8 +679,62 @@ class PhoneticMatcher:
         (r"\bcombiphlam\b", "combiflam"),
         (r"\bsetirizin\b", "cetirizine"),
         (r"\bemasibee\b", "mcb"),
+        (r"\b(?:itracam|intracam|intrachem|itrakem|itracem|itrecam|etrachem|itrakaim|itraikaim|itrekaim|itrakaem|itrekam)\b", "itrachem"),
+        (r"\b(?:itrasip|intracip|itrecyp|itracyp)\b", "itracip"),
         (r"\bbiskut\b", "biscuit"),
     ]
+
+    _MED_NAME_HINT_RE = re.compile(
+        r"\b(?:cap|caps|capsule|capsules|tab|tabs|tablet|tablets|syp|syrup|lotion|cream|gel|inj|drops?)\b|\b\d+(?:tab|tabs|cap|caps)\b",
+        re.IGNORECASE,
+    )
+    _MED_TAB_CAP_HINT_RE = re.compile(
+        r"\b(?:cap|caps|capsule|capsules|tab|tabs|tablet|tablets)\b|\b\d+(?:tab|tabs|cap|caps)\b",
+        re.IGNORECASE,
+    )
+    _MED_PACK_SUFFIX_RE = re.compile(r"\s+\d+\s*\*+\s*$", re.IGNORECASE)
+    _MED_DOSAGE_SUFFIX_RE = re.compile(
+        r"\s*(?:cap|caps|capsule|capsules|tab|tabs|tablet|tablets|syp|syrup|lotion|cream|gel|inj|drops?)\s*$",
+        re.IGNORECASE,
+    )
+    _GENERIC_MED_ROOTS = frozenset({"oral", "sterile", "water", "normal", "saline", "vitamin", "multi", "cough"})
+
+    @classmethod
+    def looks_like_medical_name(cls, name: Optional[str]) -> bool:
+        """True when a SKU name clearly carries a medical dosage/form token even if saved in kirana mode."""
+        return bool(name and cls._MED_NAME_HINT_RE.search(name))
+
+    @classmethod
+    def derive_medical_aliases(cls, name: str, base_unit: str = "", dosage_form: Optional[str] = None) -> List[str]:
+        """Derive clean brand/strength/tablet aliases for medical SKUs (e.g. 'ITRACHEM 200 CAP')."""
+        cleaned = (name or "").strip().lower()
+        if not cleaned:
+            return []
+        derived: List[str] = []
+        without_pack = cls._MED_PACK_SUFFIX_RE.sub("", cleaned).strip()
+        without_dosage = cls._MED_DOSAGE_SUFFIX_RE.sub("", without_pack).strip()
+        if without_dosage and without_dosage != cleaned:
+            derived.append(without_dosage)
+        tokens = without_dosage.split()
+        is_tab_or_cap = (
+            (base_unit or "").lower() == "tab"
+            or (dosage_form or "").lower() in ("tablet", "capsule")
+            or bool(cls._MED_TAB_CAP_HINT_RE.search(cleaned))
+        )
+        if tokens:
+            brand = tokens[0]
+            if len(brand) >= 4 and brand.isalpha() and brand not in cls._GENERIC_MED_ROOTS:
+                if brand != cleaned and brand not in derived:
+                    derived.append(brand)
+                if is_tab_or_cap:
+                    for extra in (f"{brand} tablet", f"{brand} capsule"):
+                        if extra not in derived:
+                            derived.append(extra)
+        if without_dosage and without_dosage != cleaned and is_tab_or_cap:
+            for extra in (f"{without_dosage} tablet", f"{without_dosage} capsule"):
+                if extra not in derived:
+                    derived.append(extra)
+        return derived
 
     def __init__(self, catalog: Optional[List[SkuItem]] = None, allow_empty: bool = False):
         if catalog is None:
@@ -957,14 +746,19 @@ class PhoneticMatcher:
         # Pre-index catalog SKU targets for < 1ms match speeds
         self._indexed_skus = []
         for sku in self.catalog:
-            targets = [sku.name] + sku.hinglish_aliases + ([sku.salt_name] if sku.salt_name else [])
+            targets = [sku.name] + list(sku.hinglish_aliases) + ([sku.salt_name] if sku.salt_name else [])
+            if sku.mode == "medical" or self.looks_like_medical_name(sku.name):
+                for derived_alias in self.derive_medical_aliases(sku.name, sku.base_unit, sku.dosage_form):
+                    if derived_alias not in targets:
+                        targets.append(derived_alias)
             indexed_targets = []
             for t in targets:
                 t_raw = t.lower().strip()
                 t_norm = self.normalize_phonetic(t_raw)
+                t_key = indic_phonetic_key(t_raw)
                 t_tri = set(self.get_trigrams(t_norm))
                 t_tokens = set(t_norm.split())
-                indexed_targets.append((t_raw, t_norm, t_tri, t_tokens, t))
+                indexed_targets.append((t_raw, t_norm, t_key, t_tri, t_tokens, t))
             self._indexed_skus.append((sku, indexed_targets))
 
     @classmethod
@@ -979,6 +773,12 @@ class PhoneticMatcher:
         s = re.sub(r"[^\w\s\.]", " ", s)
         s = re.sub(r"\s+", " ", s).strip()
 
+        s = re.sub(r"\b(\d+(?:\.\d+)?)\s+(?:amp|amps)\b", r"\1a", s)
+        s = re.sub(r"\b(\d+(?:\.\d+)?)\s+(mm|kg|mg|ml|g|l|w|a)\b", r"\1\2", s)
+        # Split stuck brand+strength and strength+dosage tokens (e.g. 'itrachem200' -> 'itrachem 200', '200tab' -> '200 tab')
+        s = re.sub(r"\b([a-z]{3,})(\d+)\b", r"\1 \2", s)
+        s = re.sub(r"\b(\d+)(tab|tabs|tablet|tablets|cap|caps|capsule|capsules)\b", r"\1 \2", s)
+
         # Apply specific phonetic replacements
         for pattern, repl in cls.PHONETIC_REPLACEMENTS:
             s = re.sub(pattern, repl, s)
@@ -989,23 +789,19 @@ class PhoneticMatcher:
         s = " ".join(mapped_words)
 
         # Character-level Indian phonetic normalization
-        # ph -> f
+        s = s.replace("chh", "ch")
         s = s.replace("ph", "f")
-        # w -> v (Havells/Hawells, wire/vire)
         s = s.replace("w", "v")
-        # z / zh -> j
         s = s.replace("zh", "j").replace("z", "j")
-        # th -> t (Ajithral / Azithral -> Ajitral)
-        s = s.replace("th", "t")
-        # sh -> s
         s = s.replace("sh", "s")
+        s = re.sub(r"([bdgkt])h", r"\1", s)
         # Long vowels reduction
-        s = re.sub(r"ee+", "i", s)
-        s = re.sub(r"oo+", "u", s)
+        s = re.sub(r"(?:ee|ii)+", "i", s)
+        s = re.sub(r"(?:oo|uu)+", "u", s)
         s = re.sub(r"aa+", "a", s)
 
-        # Deduplicate adjacent identical consonants (e.g. ll -> l, tt -> t, kk -> k)
-        s = re.sub(r"([b-df-hj-np-tv-z])\1+", r"\1", s)
+        # Deduplicate adjacent identical characters (e.g. ll -> l, tt -> t, kk -> k)
+        s = re.sub(r"(.)\1+", r"\1", s)
 
         return re.sub(r"\s+", " ", s).strip()
 
@@ -1064,49 +860,102 @@ class PhoneticMatcher:
         return max(0.0, 1.0 - (dist / max_len))
 
     @classmethod
+    def char_trigram_jaccard(cls, s1: str, s2: str) -> float:
+        """Jaccard similarity on character trigrams."""
+        set1 = set(cls.get_trigrams(s1))
+        set2 = set(cls.get_trigrams(s2))
+        if not set1 or not set2:
+            return 1.0 if s1 == s2 else 0.0
+        return len(set1 & set2) / len(set1 | set2)
+
+    @classmethod
+    def _hybrid_similarity(
+        cls,
+        q_raw: str,
+        q_norm: str,
+        q_key: str,
+        q_tri: set,
+        q_tokens: set,
+        t_raw: str,
+        t_norm: str,
+        t_key: str,
+        t_tri: set,
+        t_tokens: set,
+    ) -> float:
+        """
+        Weighted hybrid similarity:
+        0.45 * phonetic_token_overlap + 0.35 * char_trigram_jaccard + 0.20 * alias_exact_or_prefix_boost
+        """
+        if q_raw == t_raw or q_norm == t_norm or (q_key and q_key == t_key):
+            return 1.0
+
+        token_union = len(q_tokens | t_tokens)
+        token_inter = len(q_tokens & t_tokens)
+        phonetic_token_overlap = token_inter / token_union if token_union > 0 else 0.0
+
+        alias_contained = bool(t_tokens) and t_tokens <= q_tokens and len(t_norm) >= 6
+        query_contained = len(q_tokens) >= 2 and q_tokens <= t_tokens
+        is_prefix = len(q_norm) >= 3 and (
+            t_norm.startswith(q_norm) or q_norm.startswith(t_norm)
+            or (len(q_key) >= 3 and (t_key.startswith(q_key) or q_key.startswith(t_key)))
+        )
+
+        if alias_contained:
+            phonetic_token_overlap = 1.0
+        elif query_contained or (is_prefix and len(q_tokens) >= 2):
+            phonetic_token_overlap = max(phonetic_token_overlap, 0.90)
+
+        tri_union = len(q_tri | t_tri)
+        trigram_jaccard = len(q_tri & t_tri) / tri_union if tri_union > 0 else 0.0
+        if alias_contained:
+            trigram_jaccard = max(trigram_jaccard, 0.85)
+
+        alias_boost = 0.0
+        if alias_contained:
+            alias_boost = 1.0
+        elif is_prefix:
+            alias_boost = 0.95
+        elif query_contained:
+            alias_boost = 0.85
+        elif len(q_norm) >= 3 and (q_norm in t_norm or t_norm in q_norm):
+            alias_boost = 0.5
+
+        score = (
+            (0.45 * phonetic_token_overlap)
+            + (0.35 * trigram_jaccard)
+            + (0.20 * alias_boost)
+        )
+        return min(1.0, max(0.0, score))
+
+    @classmethod
     def compute_similarity(cls, query: str, target: str) -> float:
         """
-        Combined similarity score using raw + phonetically normalized forms,
-        trigrams, Levenshtein, token overlap, and substring inclusion.
+        Combined weighted hybrid similarity score using raw + phonetically normalized forms.
         """
         q_raw = query.lower().strip()
         t_raw = target.lower().strip()
-
-        if q_raw == t_raw:
-            return 1.0
-
         q_norm = cls.normalize_phonetic(q_raw)
         t_norm = cls.normalize_phonetic(t_raw)
+        q_key = indic_phonetic_key(q_raw)
+        t_key = indic_phonetic_key(t_raw)
+        return cls._hybrid_similarity(
+            q_raw,
+            q_norm,
+            q_key,
+            set(cls.get_trigrams(q_norm)),
+            set(q_norm.split()),
+            t_raw,
+            t_norm,
+            t_key,
+            set(cls.get_trigrams(t_norm)),
+            set(t_norm.split()),
+        )
 
-        if q_norm == t_norm:
-            return 0.98
-
-        # 1. Phonetic Trigram similarity
-        tri_score = cls.trigram_similarity(q_norm, t_norm)
-
-        # 2. Phonetic Levenshtein similarity
-        lev_score = cls.levenshtein_similarity(q_norm, t_norm)
-
-        # 3. Substring inclusion boost (e.g. "azithral" inside "azithral 500 tablet")
-        sub_boost = 0.0
-        if q_norm in t_norm or t_norm in q_norm:
-            # High boost proportional to coverage
-            sub_boost = 0.35 * (len(q_norm) / max(len(t_norm), 1))
-        elif q_raw in t_raw or t_raw in q_raw:
-            sub_boost = 0.30 * (len(q_raw) / max(len(t_raw), 1))
-
-        # 4. Token overlap
-        q_tokens = set(q_norm.split())
-        t_tokens = set(t_norm.split())
-        token_overlap = 0.0
-        if q_tokens and t_tokens:
-            token_overlap = len(q_tokens & t_tokens) / len(q_tokens)
-
-        # Blend scores
-        combined = (0.35 * tri_score) + (0.35 * lev_score) + (0.20 * token_overlap) + sub_boost
-
-        # Cap between 0.0 and 1.0
-        return min(1.0, max(0.0, combined))
+    @staticmethod
+    def _brand_root(sku: Optional[SkuItem]) -> str:
+        if not sku or not sku.name:
+            return ""
+        return indic_phonetic_key(sku.name.split()[0])
 
     def match_sku(
         self,
@@ -1117,8 +966,9 @@ class PhoneticMatcher:
         """
         Match a query string to the best SKU in catalog.
         Enforces 0.85 confidence floor:
-        - If query is ambiguous (e.g. 'Havells MCB' matching both 16A and 32A without rating),
-          returns confidence < 0.85 (e.g. 0.78) and a 2PC VoiceClarification payload.
+        - If top-1 and top-2 SKUs share a brand root (e.g. 'Havells MCB' matching both 16A and 32A)
+          and score gap < 0.12 without explicit rating token, caps confidence at 0.78
+          and returns a 2PC VoiceClarification payload.
         - Returns (best_candidate, clarification_if_any).
         """
         clean_query = query.strip()
@@ -1128,15 +978,19 @@ class PhoneticMatcher:
         candidates: List[MatchCandidate] = []
         q_raw = clean_query.lower()
         q_norm = self.normalize_phonetic(clean_query)
+        q_key = indic_phonetic_key(clean_query)
         q_tri = set(self.get_trigrams(q_norm))
         q_tokens = set(q_norm.split())
 
-        # Check for electrical MCB ambiguity specifically
+        # Check for electrical MCB / rating ambiguity
         is_havells_mcb_query = (
             ("havell" in q_raw or "havel" in q_norm)
             and ("mcb" in q_raw or "mcb" in q_norm)
         )
-        has_specific_rating = any(r in q_raw for r in ["16", "solah", "32", "battis"])
+        has_specific_rating = any(
+            r in q_raw or r in q_norm
+            for r in ["16", "solah", "32", "battis", "1.5", "dedh", "2.5", "dhai", "6a"]
+        )
 
         for sku, indexed_targets in self._indexed_skus:
             if mode and mode.lower() != "all" and sku.mode != mode.lower():
@@ -1145,31 +999,19 @@ class PhoneticMatcher:
             best_sku_score = 0.0
             best_alias: Optional[str] = None
 
-            for t_raw, t_norm, t_tri, t_tokens, orig_text in indexed_targets:
-                if q_raw == t_raw or q_norm == t_norm:
-                    score = 0.98
-                else:
-                    tri_inter = len(q_tri & t_tri)
-                    tri_score = (2.0 * tri_inter) / (len(q_tri) + len(t_tri)) if (q_tri or t_tri) else 0.0
-                    # Symmetric Dice/F1 token overlap prevents 1-word queries from scoring 1.0 on long names
-                    token_overlap = (
-                        (2.0 * len(q_tokens & t_tokens)) / (len(q_tokens) + len(t_tokens))
-                        if (q_tokens and t_tokens)
-                        else 0.0
-                    )
-
-                    sub_boost = 0.0
-                    if q_norm in t_norm or t_norm in q_norm:
-                        sub_boost = 0.35 * (len(q_norm) / max(len(t_norm), 1))
-                    elif q_raw in t_raw or t_raw in q_raw:
-                        sub_boost = 0.30 * (len(q_raw) / max(len(t_raw), 1))
-
-                    if tri_score > 0.1 or token_overlap > 0.0 or sub_boost > 0.0:
-                        lev_score = self.levenshtein_similarity(q_norm, t_norm)
-                    else:
-                        lev_score = 0.0
-
-                    score = min(1.0, max(0.0, (0.35 * tri_score) + (0.35 * lev_score) + (0.20 * token_overlap) + sub_boost))
+            for t_raw, t_norm, t_key, t_tri, t_tokens, orig_text in indexed_targets:
+                score = self._hybrid_similarity(
+                    q_raw,
+                    q_norm,
+                    q_key,
+                    q_tri,
+                    q_tokens,
+                    t_raw,
+                    t_norm,
+                    t_key,
+                    t_tri,
+                    t_tokens,
+                )
 
                 if score > best_sku_score:
                     best_sku_score = score
@@ -1177,7 +1019,7 @@ class PhoneticMatcher:
 
             # Boost if target MRP matches colloquial price point (e.g. "20 wala")
             if target_mrp_paise and sku.mrp_paise == target_mrp_paise:
-                best_sku_score = min(1.0, best_sku_score + 0.15)
+                best_sku_score = min(1.0, best_sku_score + 0.30)
 
             if best_sku_score > 0.35:
                 candidates.append(
@@ -1199,9 +1041,7 @@ class PhoneticMatcher:
 
         # Enforce 0.85 Confidence Floor for ambiguous inputs like "Havells MCB"
         if is_havells_mcb_query and not has_specific_rating:
-            # Matches both 16A and 32A MCBs
             top_cand = candidates[0]
-            # Cap confidence below 0.85 floor -> 0.78 as specified in CONTRACTS / W3
             top_cand.score = 0.78
             top_cand.is_ambiguous = True
 
@@ -1225,13 +1065,13 @@ class PhoneticMatcher:
             )
             return top_cand, clarification
 
-        # Check for general close-score ambiguity if top 2 candidates have near identical score
+        # Disambiguation Rule: shared brand root with score gap < 0.12 and no explicit rating token
         if len(candidates) >= 2:
             c1, c2 = candidates[0], candidates[1]
-            if (
-                abs(c1.score - c2.score) < 0.04
-                and c1.score < 0.90
-                and c1.sku_name != c2.sku_name
+            same_brand = self._brand_root(c1.sku) and self._brand_root(c1.sku) == self._brand_root(c2.sku)
+            score_gap = abs(c1.score - c2.score)
+            if (same_brand and score_gap < 0.12 and not has_specific_rating) or (
+                score_gap < 0.04 and c1.score < 0.90 and c1.sku_name != c2.sku_name
             ):
                 c1.score = min(c1.score, 0.78)
                 c1.is_ambiguous = True

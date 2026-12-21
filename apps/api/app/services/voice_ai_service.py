@@ -1,96 +1,106 @@
 """
 VyaparVoice v2.0 - Multilingual Voice AI Service.
-Contract Version: v1.0 (FEAT-1, R1, NFR1, NFR4, C2, C4).
+Contract Version: v2.0 (FEAT-1, R1, NFR1, NFR4, C2, C4).
 
 Constraints & Capabilities:
 1. Zero LLM Arithmetic (C2):
-   External models (Groq whisper-large-v3-turbo and Gemini 2.5 Flash) are used ONLY
-   for ASR and slot extraction. All numeric prices, conversions, FEFO batch picks,
-   and totals execute deterministically via unit_fefo_engine.
+   External models (Sarvam STT, Groq whisper-large-v3-turbo, HF ASR Worker) are used ONLY
+   for speech-to-text transcription. All canonicalization, slot extraction, numeric prices,
+   conversions, FEFO batch picks, and totals execute deterministically via
+   hinglish_canonicalizer -> hinglish_parser -> unit_fefo_engine.
 2. Offline Graceful Degradation (NFR4, Q12):
-   When GROQ_API_KEY, GEMINI_API_KEY, or SARVAM_API_KEY are absent OR if network fails,
+   When SARVAM_API_KEY, GROQ_API_KEY, and HF_ASR_WORKER_URL are absent OR if network fails,
    gracefully flags engine_mode="offline_fallback" or fallback_browser_tts=True,
-   delegating to SPIKE-1's HinglishParser with zero silent errors.
-3. Indian Domain Vocabulary Prompts:
-   Includes specialized retail context (Kirana fractions, Medical Schedule H/salt names,
-   Electrical ratings/wire coils) in Whisper prompts.
+   delegating to HinglishParser with zero silent errors.
+3. Render-Safe Audio Preprocessing:
+   Validates and normalizes mobile/browser audio via audio_preprocessor.preprocess_audio
+   before hitting paid cloud ASR, rejecting ultra-short/silent payloads early.
+4. Dynamic Romanized Hinglish Prompts:
+   Seeds Groq Whisper with top 25 active StoreMode SKU names/aliases + Indian fractions
+   and omits `language="hi"` so mixed Hinglish/English retail terms transcribe cleanly.
 """
 
-import base64
 import logging
+import os
 import time
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, List, Dict, Any, Tuple, Literal
 import aiosqlite
 import httpx
 
 from apps.api.app.core.config import settings
+from apps.api.app.services.audio_preprocessor import (
+    PreprocessedAudio,
+    RETRY_MESSAGE_HI,
+    preprocess_audio,
+)
 from apps.api.app.services.catalog_service import CatalogService, SkuItem
 from apps.api.app.mocks.voice_ocr_stubs import (
     StoreMode,
-    VoiceParseRequest,
-    VoiceParseResponse,
+    VoiceParseRequest as StubVoiceParseRequest,
+    VoiceParseResponse as StubVoiceParseResponse,
     VoiceTtsRequest,
     VoiceTtsResponse,
     VoiceRepriceRequest,
     VoiceRepriceResponse,
 )
-from apps.api.app.services.catalog_service import SkuItem
+from apps.api.app.services.hinglish_canonicalizer import canonicalize_hinglish
 from apps.api.app.services.hinglish_parser import HinglishParser
 from apps.api.app.services.phonetic_matcher import CANONICAL_SKUS
-from apps.api.app.services.unit_fefo_engine import (
-    normalize_bulk_to_loose,
-    pick_fefo_batch,
-    find_salt_substitute,
-    evaluate_2pc_clarification,
-)
+from apps.api.app.services.unit_fefo_engine import normalize_bulk_to_loose
 
 logger = logging.getLogger("vyaparvoice_voice_ai")
 
 # 1-second silent WAV base64 placeholder for offline fallback
 OFFLINE_DUMMY_WAV_B64 = "UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA="
 
-# Domain vocabulary prompts for Groq Whisper ASR
-STORE_VOCAB_PROMPTS = {
-    "kirana": (
-        "VyaparVoice Kirana: nariyal tel 20 wala pack, Madhur chini loose, paav chini, "
-        "aadha kilo, aashirvaad atta 5kg, sarso tel 1L peti, Parle-G 80g peti, "
-        "Tata namak, Red Label chai, Maggi 14 rupaye, Raju Sharma ke khate mein, udhaar, cash, UPI."
-    ),
-    "medical": (
-        "VyaparVoice Medical: Augmentin 625 Duo, Schedule H, batch AUG-2409, 4 goli, 10 tabs strip, "
-        "Dolo 650 OTC, Calpol 650 salt Paracetamol 650mg, Azithral 500, Amoxicillin 250 DT, "
-        "Combiflam, Pan 40, Cetirizine 10mg."
-    ),
-    "electrical": (
-        "VyaparVoice Electrical: Finolex 2.5mm FR Wire, 15m cut, 90m coil, 24 month warranty, "
-        "Havells MCB single pole, 16 Amp Solah, 32 Amp Battis, Philips 9W LED bulb, "
-        "Anchor Roma 6A switch, Anchor 16A socket."
-    ),
-}
+EngineMode = Literal[
+    "web_speech",
+    "browser_web_speech",
+    "sarvam_hinglish",
+    "groq_hinglish",
+    "hf_asr_fallback",
+    "offline_fallback",
+]
+
+INDIAN_FRACTION_PRIMER = (
+    "paav, aadha, pauna, sava, dedh, dhai, peti, goli, capsule, tablet, patta, strip, meter, kilo, "
+    "rupaye, wala, udhaar, khate mein, cash, UPI, nahi, hata do, cancel, jodo"
+)
+
+MAX_TTS_WORDS = 14
 
 
-_AUDIO_MIME_MAP: Dict[str, Tuple[str, str]] = {
-    "audio/webm": ("audio.webm", "audio/webm"),
-    "video/webm": ("audio.webm", "audio/webm"),
-    "audio/mp4": ("audio.mp4", "audio/mp4"),
-    "video/mp4": ("audio.mp4", "audio/mp4"),
-    "audio/m4a": ("audio.m4a", "audio/mp4"),
-    "audio/x-m4a": ("audio.m4a", "audio/mp4"),
-    "audio/mp4a-latm": ("audio.m4a", "audio/mp4"),
-    "audio/aac": ("audio.aac", "audio/aac"),
-    "audio/ogg": ("audio.ogg", "audio/ogg"),
-    "audio/mpeg": ("audio.mp3", "audio/mpeg"),
-    "audio/mpga": ("audio.mpga", "audio/mpeg"),
-    "audio/flac": ("audio.flac", "audio/flac"),
-    "audio/wav": ("audio.wav", "audio/wav"),
-    "audio/x-wav": ("audio.wav", "audio/wav"),
-}
+class VoiceParseRequest(StubVoiceParseRequest):
+    """Extended voice parse request accepting optional `mime_type`."""
+
+    mime_type: Optional[str] = "audio/webm"
+
+
+class VoiceParseResponse(StubVoiceParseResponse):
+    """Extended voice parse response with explicit ASR engine_mode."""
+
+    engine_mode: EngineMode
+
+
+def format_shopkeeper_tts_reply(text: str, max_words: int = MAX_TTS_WORDS) -> str:
+    """Format a natural, crisp Hinglish shopkeeper confirmation (<= 14 words)."""
+    cleaned = " ".join((text or "").strip().split())
+    if not cleaned:
+        return "Ji, bill update ho gaya."
+    words = cleaned.split(" ")
+    if len(words) <= max_words:
+        return cleaned
+    trimmed = " ".join(words[:max_words]).rstrip(",;:")
+    if not trimmed.endswith((".", "!", "?")):
+        trimmed += "."
+    return trimmed
 
 
 class VoiceAiService:
     """
-    Voice AI orchestration service. Dispatches between Groq/Gemini cloud pipeline
-    and deterministic offline edge parser based on key presence and network status.
+    Voice AI orchestration service. Dispatches across Sarvam Hinglish STT,
+    Groq whisper-large-v3-turbo, private HF ASR worker, and deterministic
+    offline edge parser based on key presence and network status.
     """
 
     def __init__(self, catalog: Optional[List[SkuItem]] = None):
@@ -98,64 +108,105 @@ class VoiceAiService:
         self.offline_parser = HinglishParser(self.catalog)
 
     @staticmethod
-    def _resolve_audio_file_meta(mime: Optional[str]) -> Tuple[str, str]:
-        """Map browser MediaRecorder MIME types (with optional codec params) to filename and content-type."""
-        base_mime = (mime or "").split(";", 1)[0].strip().lower()
-        return _AUDIO_MIME_MAP.get(base_mime, ("audio.wav", "audio/wav"))
+    def _resolve_effective_mime(req: StubVoiceParseRequest) -> Optional[str]:
+        """Resolve MIME type from `audio_mime`, data URI header, or `mime_type`."""
+        audio_mime = getattr(req, "audio_mime", None)
+        if isinstance(audio_mime, str) and audio_mime.strip():
+            return audio_mime.strip()
+        audio_b64 = getattr(req, "audio_b64", None)
+        if isinstance(audio_b64, str) and audio_b64.lstrip().lower().startswith("data:"):
+            return None
+        mime_type = getattr(req, "mime_type", None)
+        if isinstance(mime_type, str) and mime_type.strip():
+            return mime_type.strip()
+        return "audio/webm"
 
     @staticmethod
-    def _decode_audio_b64(audio_b64: str, mime: Optional[str] = None) -> Tuple[bytes, Optional[str]]:
-        """Strip optional data URI prefix, infer MIME if omitted, and decode base64 audio bytes."""
-        raw = audio_b64.strip()
-        resolved_mime = mime
-        if raw.lower().startswith("data:") and "," in raw:
-            header, raw = raw.split(",", 1)
-            raw = raw.strip()
-            if not resolved_mime:
-                uri_mime = header[5:].split(";base64", 1)[0].strip()
-                if uri_mime:
-                    resolved_mime = uri_mime
-        if not raw:
-            raise ValueError("Empty base64 audio payload")
-        return base64.b64decode(raw), resolved_mime
+    def _build_groq_hinglish_prompt(mode: StoreMode, catalog: List[SkuItem]) -> str:
+        """
+        Build a dynamic Romanized Hinglish prompt primer seeded with the top 25
+        active StoreMode SKU names/aliases and Indian retail fractions.
+        """
+        mode_skus = [
+            sku
+            for sku in catalog
+            if getattr(sku, "mode", None) == mode and getattr(sku, "is_active", True)
+        ][:25]
+        if not mode_skus:
+            mode_skus = list(catalog)[:25]
 
-    @staticmethod
-    def _normalize_whisper_language(language: Optional[str]) -> str:
-        """Normalize BCP-47 tags like 'hi-IN'/'en-IN' to ISO-639-1 codes expected by Whisper."""
-        if not language:
-            return "hi"
-        base = language.split("-", 1)[0].strip().lower()
-        if len(base) == 2 and base.isalpha():
-            return base
-        return "hi"
+        sku_terms: List[str] = []
+        for sku in mode_skus:
+            name = (getattr(sku, "name", "") or "").strip()
+            if name:
+                sku_terms.append(name)
+            aliases = getattr(sku, "aliases", None) or []
+            if aliases:
+                first_alias = str(aliases[0]).strip()
+                if first_alias and first_alias.lower() != name.lower():
+                    sku_terms.append(first_alias)
 
-    async def _transcribe_audio_groq(
-        self,
-        audio_b64: str,
-        mode: StoreMode,
-        mime: Optional[str] = None,
-        language: Optional[str] = None,
-    ) -> Optional[str]:
-        """Calls Groq whisper-large-v3-turbo with Store Mode vocab prompt."""
-        if not settings.GROQ_API_KEY:
+        sku_part = ", ".join(sku_terms[:35])
+        return f"VyaparVoice {mode}: {sku_part}. {INDIAN_FRACTION_PRIMER}."
+
+    async def _transcribe_sarvam(self, audio: PreprocessedAudio) -> Optional[str]:
+        """Priority 1: Sarvam Hinglish STT (saaras:v2, timeout 4.5s)."""
+        api_key = getattr(settings, "SARVAM_API_KEY", None)
+        if not api_key:
             return None
 
-        prompt = STORE_VOCAB_PROMPTS.get(mode, STORE_VOCAB_PROMPTS["kirana"])
         try:
-            audio_bytes, resolved_mime = self._decode_audio_b64(audio_b64, mime)
-            if not audio_bytes:
-                return None
-            filename, content_type = self._resolve_audio_file_meta(resolved_mime)
-            whisper_lang = self._normalize_whisper_language(language)
+            async with httpx.AsyncClient(timeout=4.5) as client:
+                files = {
+                    "file": (audio.filename, audio.audio_bytes, audio.content_type)
+                }
+                data = {
+                    "model": "saaras:v2",
+                    "language_code": "hi-IN",
+                }
+                headers = {"api-subscription-key": api_key}
+                resp = await client.post(
+                    "https://api.sarvam.ai/speech-to-text",
+                    headers=headers,
+                    files=files,
+                    data=data,
+                )
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    text = (payload.get("transcript") or payload.get("text") or "").strip()
+                    return text or None
+                logger.warning(f"Sarvam STT returned HTTP {resp.status_code}: {resp.text}")
+        except Exception as exc:
+            logger.warning(f"Sarvam STT transcription failed: {exc}")
+        return None
+
+    async def _transcribe_groq(
+        self,
+        audio: PreprocessedAudio,
+        mode: StoreMode,
+        catalog: List[SkuItem],
+    ) -> Optional[str]:
+        """
+        Priority 2: Groq whisper-large-v3-turbo with temperature=0.0,
+        omitting `language` and injecting a dynamic Romanized Hinglish prompt.
+        """
+        api_key = getattr(settings, "GROQ_API_KEY", None)
+        if not api_key:
+            return None
+
+        prompt = self._build_groq_hinglish_prompt(mode, catalog)
+        try:
             async with httpx.AsyncClient(timeout=15.0) as client:
-                files = {"file": (filename, audio_bytes, content_type)}
+                files = {
+                    "file": (audio.filename, audio.audio_bytes, audio.content_type)
+                }
                 data = {
                     "model": "whisper-large-v3-turbo",
                     "prompt": prompt,
-                    "language": whisper_lang,
+                    "temperature": "0.0",
                     "response_format": "json",
                 }
-                headers = {"Authorization": f"Bearer {settings.GROQ_API_KEY}"}
+                headers = {"Authorization": f"Bearer {api_key}"}
                 resp = await client.post(
                     "https://api.groq.com/openai/v1/audio/transcriptions",
                     headers=headers,
@@ -166,8 +217,44 @@ class VoiceAiService:
                     text = (resp.json().get("text") or "").strip()
                     return text or None
                 logger.warning(f"Groq Whisper returned HTTP {resp.status_code}: {resp.text}")
-        except Exception as e:
-            logger.warning(f"Groq Whisper transcription failed: {e}")
+        except Exception as exc:
+            logger.warning(f"Groq Whisper transcription failed: {exc}")
+        return None
+
+    async def _transcribe_hf_worker(
+        self,
+        audio: PreprocessedAudio,
+        mode: StoreMode,
+    ) -> Optional[str]:
+        """Priority 3: Private HF Space ASR worker with optional Bearer token (timeout 15s)."""
+        worker_url = getattr(settings, "HF_ASR_WORKER_URL", None) or os.getenv("HF_ASR_WORKER_URL")
+        if not worker_url:
+            return None
+
+        hf_token = getattr(settings, "HF_TOKEN", None) or os.getenv("HF_TOKEN")
+        headers: Dict[str, str] = {}
+        if hf_token:
+            headers["Authorization"] = f"Bearer {hf_token}"
+
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                files = {
+                    "file": (audio.filename, audio.audio_bytes, audio.content_type)
+                }
+                data = {"mode": mode}
+                resp = await client.post(
+                    worker_url,
+                    headers=headers,
+                    files=files,
+                    data=data,
+                )
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    text = (payload.get("text") or payload.get("transcript") or "").strip()
+                    return text or None
+                logger.warning(f"HF ASR worker returned HTTP {resp.status_code}: {resp.text}")
+        except Exception as exc:
+            logger.warning(f"HF ASR worker transcription failed: {exc}")
         return None
 
     async def _load_store_parser(
@@ -190,56 +277,101 @@ class VoiceAiService:
 
     async def parse_voice(
         self,
-        req: VoiceParseRequest,
+        req: StubVoiceParseRequest,
         store_id: Optional[str] = None,
         db: Optional[aiosqlite.Connection] = None,
     ) -> VoiceParseResponse:
         """
         Parses voice input into structured deltas, clarifications, or substitutes.
-        Gracefully defaults to offline_fallback parser when external keys are absent.
+        Runs audio preprocessing, ASR priority chain (Sarvam -> Groq -> HF Worker),
+        and deterministic hinglish_canonicalizer -> hinglish_parser -> unit_fefo_engine.
         """
         t0 = time.perf_counter()
         raw_transcript = (req.transcript or "").strip()
-        used_cloud_asr = False
+        audio_b64 = (req.audio_b64 or "").strip()
+        engine_mode: EngineMode = "offline_fallback"
 
-        # Step 1: If audio_b64 is passed, attempt cloud ASR if GROQ_API_KEY is present
-        if req.audio_b64 and not raw_transcript:
-            asr_text = await self._transcribe_audio_groq(
-                req.audio_b64,
-                req.mode,
-                mime=req.audio_mime,
-                language=req.language,
+        parser = await self._load_store_parser(store_id, db)
+
+        # Step 1: Audio preprocessing & ASR Priority Chain
+        # Zero-Groq Guarantee: when transcript is non-empty and audio_b64 is empty/omitted,
+        # never invoke Sarvam, Groq, or HF ASR; run deterministic Hinglish pipeline directly.
+        if raw_transcript and not audio_b64:
+            engine_mode = "web_speech"
+        elif audio_b64 and not raw_transcript:
+            effective_mime = self._resolve_effective_mime(req)
+            preprocessed = await preprocess_audio(
+                audio_b64=audio_b64,
+                mime_type=effective_mime,
             )
-            asr_clean = asr_text.strip() if asr_text else ""
-            if asr_clean:
-                raw_transcript = asr_clean
-                used_cloud_asr = True
+            if not preprocessed.is_valid:
+                latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+                return VoiceParseResponse(
+                    normalized_transcript="",
+                    latency_ms=latency_ms,
+                    engine_mode="offline_fallback",
+                    deltas=[],
+                    tts_reply_hi=preprocessed.retry_message_hi or RETRY_MESSAGE_HI,
+                )
+
+            asr_text: Optional[str] = None
+            if getattr(settings, "SARVAM_API_KEY", None):
+                asr_text = await self._transcribe_sarvam(preprocessed)
+                if asr_text:
+                    engine_mode = "sarvam_hinglish"
+
+            if not asr_text and getattr(settings, "GROQ_API_KEY", None):
+                asr_text = await self._transcribe_groq(
+                    preprocessed,
+                    mode=req.mode,
+                    catalog=parser.catalog,
+                )
+                if asr_text:
+                    engine_mode = "groq_hinglish"
+
+            hf_url = getattr(settings, "HF_ASR_WORKER_URL", None) or os.getenv("HF_ASR_WORKER_URL")
+            if not asr_text and hf_url:
+                asr_text = await self._transcribe_hf_worker(preprocessed, mode=req.mode)
+                if asr_text:
+                    engine_mode = "hf_asr_fallback"
+
+            if asr_text:
+                raw_transcript = asr_text.strip()
             else:
                 latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+                has_any_key = bool(
+                    getattr(settings, "SARVAM_API_KEY", None)
+                    or getattr(settings, "GROQ_API_KEY", None)
+                    or hf_url
+                )
                 reply = (
-                    "Cloud ASR key uplabdh nahi hai. Kripya browser mic ya typing ka upyog karein."
-                    if not settings.GROQ_API_KEY
-                    else "Awaaz samajh nahi aayi ya audio transcribe nahi ho saka. Kripya dobara bolein ya type karein."
+                    RETRY_MESSAGE_HI
+                    if has_any_key
+                    else "Cloud ASR key uplabdh nahi hai. Kripya browser mic ya typing ka upyog karein."
                 )
                 return VoiceParseResponse(
                     normalized_transcript="",
                     latency_ms=latency_ms,
                     engine_mode="offline_fallback",
                     deltas=[],
-                    tts_reply_hi=reply,
+                    tts_reply_hi=format_shopkeeper_tts_reply(reply),
                 )
 
-        # Step 2: Run deterministic parser against store-scoped inventory
-        # Always run deterministic parser for C2 Zero-LLM-Arithmetic compliance!
+        # Step 2: Canonicalize -> Parse -> Unit/FEFO Engine (C2 Zero-LLM-Arithmetic)
         try:
-            parser = await self._load_store_parser(store_id, db)
+            canon = canonicalize_hinglish(raw_transcript)
+            effective_input = canon.canonical_text or raw_transcript
             offline_res = parser.parse_command(
-                transcript=raw_transcript,
+                transcript=effective_input,
                 mode=req.mode,
                 cart_snapshot=req.cart_snapshot,
             )
-            engine_mode = "cloud" if used_cloud_asr else "offline_fallback"
             latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+            tts_reply = (
+                format_shopkeeper_tts_reply(offline_res.tts_reply_hi)
+                if offline_res.tts_reply_hi
+                else None
+            )
 
             return VoiceParseResponse(
                 normalized_transcript=offline_res.normalized_transcript,
@@ -250,10 +382,10 @@ class VoiceAiService:
                 salt_substitute=offline_res.salt_substitute,
                 customer_name=offline_res.customer_name,
                 payment_mode=offline_res.payment_mode,
-                tts_reply_hi=offline_res.tts_reply_hi,
+                tts_reply_hi=tts_reply,
             )
-        except Exception as e:
-            logger.error(f"Error in voice parse: {e}")
+        except Exception as exc:
+            logger.error(f"Error in voice parse: {exc}")
             latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
             return VoiceParseResponse(
                 normalized_transcript=raw_transcript,
@@ -266,11 +398,12 @@ class VoiceAiService:
     async def generate_tts(self, req: VoiceTtsRequest) -> VoiceTtsResponse:
         """
         Generates spoken audio response.
-        If SARVAM_API_KEY is present, calls Sarvam Bulbul TTS;
+        Formats crisp Hinglish shopkeeper confirmations (<= 14 words).
+        If SARVAM_API_KEY is present, calls Sarvam Bulbul TTS (pace 1.05x);
         otherwise sets fallback_browser_tts=True so the client uses Web Speech API.
         """
-        if not settings.SARVAM_API_KEY:
-            # Clean offline fallback
+        spoken_text = format_shopkeeper_tts_reply(req.text)
+        if not getattr(settings, "SARVAM_API_KEY", None):
             return VoiceTtsResponse(
                 audio_b64=OFFLINE_DUMMY_WAV_B64,
                 mime_type="audio/wav",
@@ -284,10 +417,11 @@ class VoiceAiService:
                     "Content-Type": "application/json",
                 }
                 payload = {
-                    "inputs": [req.text],
+                    "inputs": [spoken_text],
                     "target_language_code": req.language,
                     "speaker": "bulbul:v1",
                     "model": "bulbul:v1",
+                    "pace": 1.05,
                 }
                 resp = await client.post(
                     "https://api.sarvam.ai/text-to-speech",
@@ -304,15 +438,18 @@ class VoiceAiService:
                             fallback_browser_tts=False,
                         )
                 logger.warning(f"Sarvam TTS failed HTTP {resp.status_code}: {resp.text}")
-        except Exception as e:
-            logger.warning(f"Sarvam TTS exception: {e}")
+        except Exception as exc:
+            logger.warning(f"Sarvam TTS exception: {exc}")
 
-        # Fallback to browser TTS on failure
         return VoiceTtsResponse(
             audio_b64=OFFLINE_DUMMY_WAV_B64,
             mime_type="audio/wav",
             fallback_browser_tts=True,
         )
+
+    async def synthesize_tts(self, req: VoiceTtsRequest) -> VoiceTtsResponse:
+        """Alias for `generate_tts`."""
+        return await self.generate_tts(req)
 
     async def reprice_line_for_store(
         self,

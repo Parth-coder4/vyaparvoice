@@ -42,8 +42,8 @@ export interface ExportPrintControlsProps {
  */
 export function ExportPrintControls({
   receiptData = DEFAULT_RAJU_SHARMA_RECEIPT,
-  customers = DEFAULT_EXPORT_CUSTOMERS,
-  events = DEFAULT_EXPORT_EVENTS,
+  customers = [],
+  events = [],
   onPrintSuccess,
   onExportSuccess,
   className,

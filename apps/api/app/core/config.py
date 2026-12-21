@@ -1,6 +1,7 @@
 import logging
 import os
 import secrets
+from pathlib import Path
 from typing import Any, List, Optional
 from pydantic_settings import BaseSettings
 from pydantic import Field, field_validator, model_validator
@@ -26,6 +27,12 @@ class Settings(BaseSettings):
     
     # Secret key for JWT and session signing
     SECRET_KEY: Optional[str] = Field(default=None, description="Secret key for JWT and session signing")
+
+    # Multi-tenant PostgreSQL / Supabase settings (empty DATABASE_URL uses SQLite fallback)
+    DATABASE_URL: str = Field(default="", description="PostgreSQL / Supabase connection URL")
+    SUPABASE_URL: str = Field(default="", description="Supabase project URL (e.g. https://<ref>.supabase.co)")
+    SUPABASE_JWT_SECRET: str = Field(default="", description="Supabase HS256 JWT secret")
+    SUPABASE_ANON_KEY: str = Field(default="", description="Supabase anonymous/publishable key")
 
     # Optional external AI API keys
     GROQ_API_KEY: Optional[str] = Field(default=None, description="Groq Whisper cloud ASR key")
@@ -92,8 +99,21 @@ class Settings(BaseSettings):
                 )
         return self
 
+    @property
+    def is_postgres(self) -> bool:
+        url = (self.DATABASE_URL or "").strip().lower()
+        return url.startswith(("postgres://", "postgresql://"))
+
+    @property
+    def db_backend(self) -> str:
+        return "postgres" if self.is_postgres else "sqlite"
+
+    @property
+    def supabase_auth_configured(self) -> bool:
+        return bool((self.SUPABASE_URL or "").strip() or (self.SUPABASE_JWT_SECRET or "").strip())
+
     model_config = {
-        "env_file": ".env",
+        "env_file": str(Path(__file__).resolve().parents[2] / ".env"),
         "env_file_encoding": "utf-8",
         "extra": "ignore",
     }

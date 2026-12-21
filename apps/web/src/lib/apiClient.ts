@@ -1,7 +1,10 @@
 /**
  * Typed API Client for VyaparVoice v2.0
  * Parses standard ErrorEnvelope contracts and surfaces degraded_mode flags.
+ * Routes all HTTP requests through centralized authFetch (Supabase Bearer + 401 refresh).
  */
+
+import { authFetch } from "@/lib/authFetch";
 
 export interface ErrorEnvelope {
   error: {
@@ -42,6 +45,8 @@ export interface CheckoutReceiptResponse {
   subtotal_paise: number;
   gst_paise: number;
   total_paise: number;
+  total_cost_paise?: number;
+  total_profit_paise?: number;
   prev_due_paise: number;
   new_due_paise: number;
   ledger_seq_id: number;
@@ -94,32 +99,31 @@ export async function apiRequest<T>(
 ): Promise<ApiResponse<T>> {
   const { token, headers: customHeaders, ...fetchOptions } = options;
 
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-    ...((customHeaders as Record<string, string>) || {}),
-  };
+  const headers = new Headers(customHeaders as HeadersInit | undefined);
 
-  const storedToken =
-    typeof window !== "undefined" && window.localStorage
-      ? localStorage.getItem("vyaparvoice_token")
-      : null;
-
-  const effectiveToken =
-    token ||
-    storedToken ||
-    "offline-demo-bearer-token-1234";
-
-  if (effectiveToken) {
-    headers["Authorization"] = `Bearer ${effectiveToken}`;
+  const isFormData =
+    typeof FormData !== "undefined" && fetchOptions.body instanceof FormData;
+  if (!isFormData && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (!headers.has("Accept")) {
+    headers.set("Accept", "application/json");
   }
 
-  // Ensure leading slash if relative
-  const url = endpoint.startsWith("http") ? endpoint : endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  // Ensure leading slash if relative (authFetch also resolves API base URL when configured)
+  const url = /^https?:\/\//i.test(endpoint)
+    ? endpoint
+    : endpoint.startsWith("/")
+      ? endpoint
+      : `/${endpoint}`;
 
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await authFetch(url, {
       ...fetchOptions,
       headers,
     });
@@ -185,7 +189,14 @@ export async function apiRequest<T>(
       body && typeof body.detail === "string"
         ? body.detail
         : body && Array.isArray(body.detail)
-          ? body.detail.map((d: any) => d?.msg || String(d)).join("; ")
+          ? body.detail
+              .map((d: any) => {
+                if (typeof d === "string") return d;
+                const loc = Array.isArray(d?.loc) ? d.loc.slice(1).join(".") : "";
+                const msg = d?.msg || String(d);
+                return loc ? `${loc}: ${msg}` : msg;
+              })
+              .join("; ")
           : null;
 
     throw new ApiError(

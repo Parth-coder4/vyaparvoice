@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from apps.api.app.core.config import settings
 from apps.api.app.core.errors import VyaparAppException
 from apps.api.app.mocks.voice_ocr_stubs import StoreMode, StockUnit
+from apps.api.app.services.catalog_service import _resolve_tenant_id, _tenant_where_clause, DEFAULT_SHOP_ID
 from apps.api.app.services.ledger_service import LedgerService
 
 
@@ -94,7 +95,7 @@ def parse_expiry_date(expiry_str: str) -> Optional[date]:
 
 
 class RadarService:
-    def __init__(self, db: aiosqlite.Connection):
+    def __init__(self, db: Any):
         self.db = db
         self.ledger_service = LedgerService(db)
         self.ref_date_str = settings.DEMO_REFERENCE_DATE or "2026-11-23"
@@ -104,26 +105,29 @@ class RadarService:
         self,
         mode: Optional[str] = "all",
         window_days: int = 30,
-        store_id: str = "STORE-001",
+        store_id: Optional[str] = None,
+        shop_id: str = DEFAULT_SHOP_ID,
     ) -> RadarAlertsResponse:
         """
         Retrieves expiry alerts and low-stock alerts relative to DEMO_REFERENCE_DATE (2026-11-23).
-        Filters strictly by mode: all | kirana | medical | electrical.
+        Filters strictly by mode: all | kirana | medical | electrical, and tenant shop_id/store_id.
         """
         mode_filter = (mode or "all").lower()
+        tenant_id = _resolve_tenant_id(shop_id=shop_id, store_id=store_id)
+        tenant_sql, tenant_params = _tenant_where_clause(tenant_id, alias="s")
 
         # 1. EXPIRY ALERTS
-        batch_query = """
+        batch_query = f"""
             SELECT 
                 b.id AS batch_id, b.sku_id, b.batch_no, b.expiry_date, b.qty_base,
                 b.distributor_name, b.returned_flag,
                 s.name AS sku_name, s.mode, s.base_unit, s.pack_unit, s.pack_size,
                 s.reorder_level, s.velocity_score, s.mrp_paise, s.cost_paise, s.stock_base_qty
             FROM sku_batches b
-            JOIN skus s ON b.sku_id = s.id
-            WHERE s.store_id = ? AND b.returned_flag = 0 AND b.qty_base > 0
+            JOIN skus s ON b.sku_id = s.id AND b.shop_id = s.shop_id
+            WHERE {tenant_sql} AND b.returned_flag = 0 AND b.qty_base > 0
         """
-        params: List[Any] = [store_id]
+        params: List[Any] = list(tenant_params)
         if mode_filter != "all":
             batch_query += " AND LOWER(s.mode) = ?"
             params.append(mode_filter)
@@ -167,14 +171,24 @@ class RadarService:
 
         # 2. LOW STOCK ALERTS
         # Low stock SKUs: stock_base_qty <= reorder_level
-        sku_query = """
+        sku_query = f"""
             SELECT 
                 s.id AS sku_id, s.name AS sku_name, s.mode, s.base_unit, s.pack_unit, s.pack_size,
-                s.reorder_level, s.velocity_score, s.mrp_paise, s.cost_paise, s.stock_base_qty
+                s.reorder_level, s.velocity_score, s.mrp_paise, s.cost_paise, s.stock_base_qty,
+                (
+                    SELECT b.distributor_name
+                    FROM sku_batches b
+                    WHERE b.sku_id = s.id
+                      AND b.shop_id = s.shop_id
+                      AND b.distributor_name IS NOT NULL
+                      AND TRIM(b.distributor_name) != ''
+                    ORDER BY b.id DESC
+                    LIMIT 1
+                ) AS last_distributor_name
             FROM skus s
-            WHERE s.store_id = ? AND s.stock_base_qty <= s.reorder_level
+            WHERE {tenant_sql} AND s.stock_base_qty <= s.reorder_level
         """
-        sku_params: List[Any] = [store_id]
+        sku_params: List[Any] = list(tenant_params)
         if mode_filter != "all":
             sku_query += " AND LOWER(s.mode) = ?"
             sku_params.append(mode_filter)
@@ -190,13 +204,7 @@ class RadarService:
             cost = int(s["cost_paise"] or 0)
             margin = round(((mrp - cost) / mrp) * 100, 1) if mrp > 0 else 0.0
 
-            # Default distributor name per trade mode
-            if s["mode"] == "kirana":
-                distributor = "Mahalaxmi Distributors"
-            elif s["mode"] == "medical":
-                distributor = "Rajasthan Pharma Distributors"
-            else:
-                distributor = "Jaipur Electrical Agency"
+            distributor = (s["last_distributor_name"] or "").strip() or "Unknown Distributor"
 
             pack_size = float(s["pack_size"] or 1.0)
             reorder_lvl = float(s["reorder_level"] or 0.0)
@@ -239,14 +247,18 @@ class RadarService:
     async def execute_action(
         self,
         req: RadarActionRequest,
-        store_id: str = "STORE-001",
+        store_id: Optional[str] = None,
+        shop_id: str = DEFAULT_SHOP_ID,
     ) -> RadarActionResponse:
         """
         Executes Radar actions:
-        - mark_return: marks batch returned in SQLite, appends RETURN_MARKED event to ledger.
+        - mark_return: marks batch returned, appends RETURN_MARKED event to ledger.
         - whatsapp_alert: generates prefilled wa.me URL for the distributor.
         - quick_restock: 2-tap inline restock updating stock and appending STOCK_IN_MANUAL event.
         """
+        tenant_id = _resolve_tenant_id(shop_id=shop_id, store_id=store_id)
+        tenant_sql, tenant_params = _tenant_where_clause(tenant_id)
+
         if req.action == "mark_return":
             if not req.batch_no:
                 raise VyaparAppException(
@@ -260,7 +272,8 @@ class RadarService:
                 batch_no=req.batch_no,
                 qty=req.qty,
                 unit=req.unit,
-                store_id=store_id,
+                store_id=tenant_id,
+                shop_id=tenant_id,
             )
             return RadarActionResponse(
                 status="return_marked",
@@ -271,20 +284,24 @@ class RadarService:
             )
 
         elif req.action == "whatsapp_alert":
-            # Lookup SKU and batch to form WhatsApp text scoped by store_id
-            cur = await self.db.execute("SELECT name FROM skus WHERE id = ? AND store_id = ?", (req.sku_id, store_id))
+            # Lookup SKU and batch to form WhatsApp text scoped by tenant
+            cur = await self.db.execute(
+                f"SELECT name, shop_id, stock_base_qty FROM skus WHERE id = ? AND {tenant_sql}",
+                [req.sku_id, *tenant_params],
+            )
             sku_row = await cur.fetchone()
             if not sku_row:
                 raise VyaparAppException(
                     code="SKU_NOT_FOUND",
                     status_code=404,
-                    message=f"SKU '{req.sku_id}' was not found in store '{store_id}'",
+                    message=f"SKU '{req.sku_id}' was not found in store '{tenant_id}'",
                 )
             sku_name = sku_row["name"]
+            sku_shop_id = sku_row["shop_id"] if "shop_id" in sku_row.keys() else tenant_id
 
             b_cur = await self.db.execute(
-                "SELECT expiry_date, distributor_name FROM sku_batches WHERE sku_id = ? AND batch_no = ?",
-                (req.sku_id, req.batch_no or ""),
+                "SELECT expiry_date, distributor_name FROM sku_batches WHERE sku_id = ? AND batch_no = ? AND shop_id = ?",
+                (req.sku_id, req.batch_no or "", sku_shop_id),
             )
             batch_row = await b_cur.fetchone()
             distributor = batch_row["distributor_name"] if batch_row else "Distributor"
@@ -297,10 +314,7 @@ class RadarService:
             encoded_text = urllib.parse.quote(msg)
             wa_url = f"https://wa.me/919829012345?text={encoded_text}"
 
-            # Get current stock scoped by store_id
-            s_cur = await self.db.execute("SELECT stock_base_qty FROM skus WHERE id = ? AND store_id = ?", (req.sku_id, store_id))
-            s_row = await s_cur.fetchone()
-            curr_stock = float(s_row["stock_base_qty"]) if s_row else 0.0
+            curr_stock = float(sku_row["stock_base_qty"])
 
             return RadarActionResponse(
                 status="whatsapp_alert_generated",
@@ -317,7 +331,8 @@ class RadarService:
                 qty=restock_qty,
                 unit=req.unit,
                 batch_no=req.batch_no,
-                store_id=store_id,
+                store_id=tenant_id,
+                shop_id=tenant_id,
             )
             return RadarActionResponse(
                 status="restocked",

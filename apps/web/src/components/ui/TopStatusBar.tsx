@@ -24,6 +24,12 @@ export interface TopStatusBarProps {
   onOpenSettings?: () => void;
 }
 
+function getInitialBadge(name: string): string {
+  const cleaned = name.trim();
+  if (!cleaned) return "V";
+  return cleaned.charAt(0).toUpperCase();
+}
+
 export function TopStatusBar({
   className,
   shopName: propShopName,
@@ -40,15 +46,41 @@ export function TopStatusBar({
   const storeShopName = useAuthStore((state) => state.shopName);
   const storeCounterLabel = useAuthStore((state) => state.counterLabel);
   const storeDeviceKey = useAuthStore((state) => state.deviceKey);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const shopProfile = useAuthStore((state) => state.shopProfile);
+  const authProvider = useAuthStore((state) => state.authProvider);
+  const signOut = useAuthStore((state) => state.signOut);
 
-  const shopName = propShopName ?? (storeShopName || (isDemoMode() ? "Shree Ganesh Retail and Medical" : "VyaparVoice POS"));
-  const counterLabel = propCounterLabel ?? (storeCounterLabel || "Counter #1");
-  const deviceKey = propDeviceKey ?? (storeDeviceKey || "");
-
+  const [mounted, setMounted] = React.useState(false);
   const [isSyncing, setIsSyncing] = React.useState(false);
   const [isQueueOpen, setIsQueueOpen] = React.useState(false);
+  const [isAccountOpen, setIsAccountOpen] = React.useState(false);
+  const [isSigningOut, setIsSigningOut] = React.useState(false);
   const [unsyncedReceipts, setUnsyncedReceipts] = React.useState<PendingReceipt[]>([]);
   const [failedReceipts, setFailedReceipts] = React.useState<PendingReceipt[]>([]);
+  const accountMenuRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const shopName =
+    propShopName ??
+    ((mounted && shopProfile?.shop_name) ||
+      (mounted && storeShopName) ||
+      (mounted && isDemoMode()
+        ? "Shree Ganesh Retail and Medical"
+        : "VyaparVoice POS"));
+  const counterLabel =
+    propCounterLabel ?? ((mounted && storeCounterLabel) || "Counter #1");
+  const deviceKey = propDeviceKey ?? ((mounted && storeDeviceKey) || "");
+  const badgeInitial = getInitialBadge(
+    (mounted &&
+      (shopProfile?.shop_name ||
+        shopProfile?.full_name ||
+        shopProfile?.email)) ||
+      shopName
+  );
 
   const loadQueueDetails = React.useCallback(async () => {
     try {
@@ -67,6 +99,29 @@ export function TopStatusBar({
   React.useEffect(() => {
     loadQueueDetails();
   }, [loadQueueDetails, syncPendingCount]);
+
+  React.useEffect(() => {
+    if (!isAccountOpen) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        accountMenuRef.current &&
+        !accountMenuRef.current.contains(event.target as Node)
+      ) {
+        setIsAccountOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsAccountOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isAccountOpen]);
 
   const handleSyncNow = async () => {
     if (isSyncing) return;
@@ -114,6 +169,20 @@ export function TopStatusBar({
     });
   };
 
+  const handleSignOut = async () => {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    setIsAccountOpen(false);
+    try {
+      await signOut();
+      if (typeof window !== "undefined") {
+        window.location.assign("/login");
+      }
+    } finally {
+      setIsSigningOut(false);
+    }
+  };
+
   const totalAttentionCount = Math.max(syncPendingCount, unsyncedReceipts.length);
 
   return (
@@ -136,7 +205,7 @@ export function TopStatusBar({
             <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-primary/10 text-primary font-semibold shrink-0">
               {counterLabel}
             </span>
-            {isDemoMode() && (
+            {(isDemoMode() || authProvider === "demo") && (
               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-bold uppercase">
                 DEMO
               </span>
@@ -169,7 +238,7 @@ export function TopStatusBar({
         </div>
       </div>
 
-      {/* Mode Switcher, Sync Queue Badge & Store Setup CTA */}
+      {/* Mode Switcher, Sync Queue Badge, Account Menu & Store Setup CTA */}
       <div className="flex items-center gap-2 ml-auto flex-wrap">
         {totalAttentionCount > 0 && (
           <div className="flex items-center gap-1.5">
@@ -192,7 +261,7 @@ export function TopStatusBar({
               <span className="w-2 h-2 rounded-full bg-current" />
               <span>{`${totalAttentionCount} pending`}</span>
               {failedReceipts.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded bg-error text-white text-[10px]">
+                <span className="px-1.5 py-0.5 rounded bg-error text-white text-[10px]">
                   {`${failedReceipts.length} failed`}
                 </span>
               )}
@@ -212,6 +281,80 @@ export function TopStatusBar({
         )}
 
         <StoreModeSwitcher />
+
+        {mounted && isAuthenticated && (
+          <div ref={accountMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setIsAccountOpen((prev) => !prev)}
+              data-testid="account-menu-trigger"
+              aria-label={`Account menu for ${shopName}`}
+              aria-haspopup="menu"
+              aria-expanded={isAccountOpen}
+              className="min-h-[44px] min-w-[44px] px-2 flex items-center gap-2 rounded-md border border-text/15 bg-surface text-text hover:bg-text/5 cursor-pointer transition-all duration-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <span
+                aria-hidden="true"
+                className="w-7 h-7 rounded-full bg-primary/10 text-primary font-base font-bold text-xs flex items-center justify-center shrink-0"
+              >
+                {badgeInitial}
+              </span>
+              <span className="hidden sm:inline text-xs font-base font-semibold text-text max-w-[120px] truncate">
+                {shopName}
+              </span>
+            </button>
+
+            {isAccountOpen && (
+              <div
+                role="menu"
+                aria-label="Account menu"
+                data-testid="account-menu-popover"
+                className="absolute right-0 mt-1.5 w-60 rounded-md bg-surface border border-text/15 shadow-md p-2 z-50 flex flex-col gap-1.5 text-left"
+              >
+                <div className="px-2.5 py-1.5 border-b border-text/10">
+                  <p className="text-xs font-base font-bold text-text truncate">
+                    {shopName}
+                  </p>
+                  {shopProfile?.email ? (
+                    <p className="text-[11px] font-mono text-text/60 truncate">
+                      {shopProfile.email}
+                    </p>
+                  ) : authProvider === "demo" ? (
+                    <p className="text-[11px] font-mono text-secondary font-semibold">
+                      Demo Mode
+                    </p>
+                  ) : null}
+                </div>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleSignOut}
+                  disabled={isSigningOut}
+                  data-testid="btn-sign-out"
+                  aria-label="Sign Out"
+                  className="min-h-[44px] w-full px-3 py-2 rounded-md flex items-center gap-2 text-sm font-base font-semibold text-error hover:bg-error/10 cursor-pointer transition-colors duration-base disabled:opacity-50"
+                >
+                  <svg
+                    className="w-4 h-4 shrink-0"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
+                    />
+                  </svg>
+                  <span>{isSigningOut ? "Signing out..." : "Sign Out"}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {onOpenSettings && (
           <button

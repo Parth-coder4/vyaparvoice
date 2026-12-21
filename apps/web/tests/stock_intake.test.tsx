@@ -86,9 +86,9 @@ describe("VyaparVoice Tab 2 Stock Intake & Hybrid OCR (FEAT-4)", () => {
       expect(html).toContain("whitespace-nowrap");
     });
 
-    it("enforces pb-40 bottom clearance so intake content never collides with fixed bottom Voice Orb and nav (NFR3)", () => {
+    it("enforces pb-44 bottom clearance so intake content never collides with fixed bottom Voice Orb and nav (NFR3)", () => {
       const html = ReactDOMServer.renderToString(<StockIntakePage />);
-      expect(html).toContain("pb-40");
+      expect(html).toContain("pb-44");
     });
 
     it("wires BottomTabNav with activeTab='stock'", () => {
@@ -97,45 +97,122 @@ describe("VyaparVoice Tab 2 Stock Intake & Hybrid OCR (FEAT-4)", () => {
     });
   });
 
-  describe("2. OcrBillReviewer: INV-8821 Kirana Draft, Voice Edit Delta & E10 Commit", () => {
-    it("renders single-mode Kirana bill INV-8821 with Sarso Tel 2 Peti and Parle-G 10 Peti", () => {
-      const html = ReactDOMServer.renderToString(<OcrBillReviewer />);
+  describe("2. OcrBillReviewer: Empty Default & Explicit Draft Rendering", () => {
+    const SAMPLE_KIRANA_DRAFT = {
+      invoice_no: "INV-8821",
+      distributor_name: "Mahalaxmi Distributors",
+      invoice_date: "2026-11-23",
+      gstin: "08AABCM9012D1Z2",
+      mode: "kirana",
+      engine_mode: "demo_fallback" as const,
+      tax_mode: "exclusive",
+      round_off_paise: 0,
+      reconciliation_passed: false,
+      gst_slabs_summary: [
+        {
+          slab_pct: 5,
+          sgst_pct: 2.5,
+          cgst_pct: 2.5,
+          row_count: 2,
+          taxable_paise: 525714,
+          expected_sgst_paise: 13143,
+          expected_cgst_paise: 13143,
+          expected_total_gst_paise: 26286,
+          passed: true,
+        },
+      ],
+      items: [
+        {
+          sku_id: "SKU-KIR-004",
+          sku_name: "Sarso Tel 1L Poly Pouch",
+          qty: 2,
+          unit: "peti",
+          pack_unit: "peti",
+          rate_paise: 156000,
+          line_total_paise: 312000,
+          hsn_code: "1514",
+          gst_rate_bps: 500,
+          batch_no: "ST-902",
+          expiry_date: "11/27",
+          status: "verified" as const,
+          block_status: "ok" as const,
+          loose_breakdown: "24 pcs",
+        },
+        {
+          sku_id: "SKU-KIR-005",
+          sku_name: "Parle-G 80g Biscuit",
+          qty: 10,
+          unit: "peti",
+          pack_unit: "peti",
+          rate_paise: 24000,
+          line_total_paise: 240000,
+          hsn_code: "1905",
+          gst_rate_bps: 500,
+          batch_no: "PG-104",
+          expiry_date: "06/27",
+          status: "needs_check" as const,
+          block_status: "needs_review" as const,
+          mismatch_reason: "Billed 10 Peti vs physical count 8 Peti (-Rs 480)",
+          suggested_fix_paise: 192000,
+          loose_breakdown: "240 pcs",
+        },
+      ],
+      total_paise: 552000,
+      delta_paise: 0,
+      voice_note: null,
+    };
 
-      // Distributor header & reference date 23 Nov 2026 (C3, C4)
+    it("starts empty without hardcoded Mahalaxmi Distributors bill data", () => {
+      const html = ReactDOMServer.renderToString(<OcrBillReviewer />);
+      expect(html).toContain("No Bill Scanned Yet");
+      expect(html).not.toContain("Mahalaxmi Distributors");
+      expect(html).not.toContain("INV-8821");
+    });
+
+    it("renders single-mode Kirana bill draft when passed explicitly via initialDraft", () => {
+      const html = ReactDOMServer.renderToString(
+        <OcrBillReviewer initialDraft={SAMPLE_KIRANA_DRAFT} />
+      );
+
+      // Distributor header & reference date 2026-11-23 (C3, C4)
       expect(html).toContain("Mahalaxmi Distributors");
       expect(html).toContain("INV-8821");
-      expect(html).toContain("23 Nov 2026");
+      expect(html).toContain("2026-11-23");
 
-      // Line 1: Sarso Tel 1L Poly Pouch (2 Peti / 24 pcs, ₹3,120) - Verified Match
-      expect(html).toContain("Sarso Tel 1L Poly Pouch");
-      expect(html).toContain("2 Peti");
-      expect(html).toContain("₹3,120");
-      expect(html).toContain("Verified Match ✓");
+      // Line 1: Sarso Tel 1L Poly Pouch (2 Peti / 24 pcs, ₹3,120) - Verified
+      const plain = html.replace(/<!--\s*-->/g, "");
+      expect(plain).toContain("Sarso Tel 1L Poly Pouch");
+      expect(plain).toContain("2 peti");
+      expect(plain).toContain("₹3,120");
+      expect(plain).toContain("Verified");
 
-      // Line 2: Parle-G 80g Biscuit (10 Peti / 240 pcs, ₹2,400) - Needs Voice Check / Discrepancy
-      expect(html).toContain("Parle-G 80g Biscuit");
-      expect(html).toContain("10 Peti");
-      expect(html).toContain("₹2,400");
-      expect(html).toContain("Needs Voice Check");
+      // Line 2: Parle-G 80g Biscuit (10 Peti / 240 pcs, ₹2,400) - Needs Review
+      expect(plain).toContain("Parle-G 80g Biscuit");
+      expect(plain).toContain("10 peti");
+      expect(plain).toContain("₹2,400");
+      expect(plain).toContain("Needs Review");
 
-      // Initial Total ₹5,520
-      expect(html).toContain("₹5,520.00");
+      // Initial Total ₹5,520.00
+      expect(plain).toContain("₹5,520.00");
     });
 
-    it("displays the high-contrast diff badge and updates total on Hinglish voice edit (-Rs 480 -> Rs 5,040)", () => {
-      const html = ReactDOMServer.renderToString(<OcrBillReviewer />);
+    it("displays the suggested fix trigger and row-targeted Fix by Voice action for mismatched items", () => {
+      const html = ReactDOMServer.renderToString(
+        <OcrBillReviewer initialDraft={SAMPLE_KIRANA_DRAFT} />
+      ).replace(/<!--\s*-->/g, "");
 
-      // Voice heuristics bubble microcopy
-      expect(html).toContain("Hinglish Voice Heuristics");
-      expect(html).toContain("Parle-G 10 peti nahi, 8 peti aaya hai...");
-      expect(html).toContain("Apply Voice Edit: “10 Peti -&gt; 8 Peti”");
+      expect(html).toContain("Billed 10 Peti vs physical count 8 Peti (-Rs 480)");
+      expect(html).toContain("Apply Suggested Fix (₹1,920)");
+      expect(html).toContain("Fix by Voice");
     });
 
-    it("includes commit to ledger button with 140ms SQLite Edge microcopy and AES-256", () => {
-      const html = ReactDOMServer.renderToString(<OcrBillReviewer />);
+    it("includes commit to ledger button and 3-Way GST & Footer Audit section", () => {
+      const html = ReactDOMServer.renderToString(
+        <OcrBillReviewer initialDraft={SAMPLE_KIRANA_DRAFT} />
+      );
       expect(html).toContain("Commit to Ledger");
-      expect(html).toContain("Writes to Edge SQLite in 140ms");
-      expect(html).toContain("AES-256 Offline Zero-Cloud");
+      expect(html).toContain("3-Way GST &amp; Footer Audit");
+      expect(html).toContain("GST Slab Breakdown");
     });
 
     it("triggers Hinglish confirmation toast via toastOcr on restock commit", () => {

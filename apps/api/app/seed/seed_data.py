@@ -2,12 +2,13 @@ import hashlib
 import json
 import os
 import sqlite3
-from typing import Optional
+from typing import Any, Dict, List, Optional
 from apps.api.app.core.config import settings
 from apps.api.app.core.database import init_sqlite_sync_conn
 from apps.api.app.core.migrations import apply_migrations_sync
 
 DEFAULT_DEMO_DATE = "2026-11-23"
+DEFAULT_DEMO_SHOP_ID = "demo-shop"
 STORE_1_ID = "STORE-001"
 STORE_1_NAME = "Shree Ganesh Retail and Medical"
 STORE_1_CITY = "Jaipur"
@@ -31,86 +32,9 @@ def compute_event_hash(prev_hash: str, event_id: str, event_type: str, payload_j
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> None:
-    """
-    Seeds SQLite database with Store #1, 24+ domain accurate SKUs,
-    Khata customers (including Raju Sharma), batches, and genesis ledger events.
-    Anchored to 2026-11-23. Idempotent.
-    """
-    target_path = db_path or settings.SQLITE_DB_PATH
-    if force_reseed and os.path.exists(target_path):
-        for ext in ("", "-wal", "-shm"):
-            p = target_path + ext if ext else target_path
-            if os.path.exists(p):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
-
-    conn = init_sqlite_sync_conn(db_path)
-    try:
-        # Initialize schema if tables don't exist
-        schema_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "models", "schema.sql")
-        if os.path.exists(schema_path):
-            with open(schema_path, "r", encoding="utf-8") as f:
-                conn.executescript(f.read())
-
-        apply_migrations_sync(conn)
-
-        cur = conn.cursor()
-        cur.execute("SELECT COUNT(*) FROM stores WHERE id = ?", (STORE_1_ID,))
-        store_exists = cur.fetchone()[0] > 0
-        if store_exists:
-            return
-
-        ref_date = settings.DEMO_REFERENCE_DATE or DEFAULT_DEMO_DATE
-        pin_hash_val = hash_pin(DEFAULT_OFFLINE_PIN)
-
-        # 1. Seed Store #1
-        cur.execute(
-            """
-            INSERT INTO stores (
-                id, shop_name, city, owner_phone, device_key, pin_hash,
-                active_mode, gstin, fssai_no, drug_license_no, bis_id,
-                bt_printer_enabled, bt_scale_enabled, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                STORE_1_ID,
-                STORE_1_NAME,
-                STORE_1_CITY,
-                "9829012345",
-                STORE_1_DEVICE_KEY,
-                pin_hash_val,
-                "kirana",
-                "08ABCDE1234F1Z5",
-                "12214024000123",
-                "RAJ-JPR-2024-D104",
-                "CM/L-8200145290",
-                1,
-                1,
-                f"{ref_date}T08:00:00Z"
-            )
-        )
-
-        # 2. Seed Demo OTP Challenge
-        cur.execute(
-            """
-            INSERT OR REPLACE INTO otp_challenges (phone, otp_hash, channel, expires_at, verified)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (
-                "9829012345",
-                hash_pin("1234"),
-                "whatsapp",
-                f"{ref_date}T23:59:59Z",
-                1
-            )
-        )
-
-        # 3. Seed SKUs & Batches
-        # Defined across Kirana, Medical, Electrical (24+ items total)
-        skus_data = [
+def _get_starter_skus_data() -> List[Dict[str, Any]]:
+    """Returns the 24 domain-accurate starter SKUs across Kirana, Medical, and Electrical."""
+    return [
             # --- KIRANA MODE ---
             {
                 "id": "SKU-KIR-001",
@@ -742,19 +666,312 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
             }
         ]
 
+
+def _prefix_for_shop(shop_id: str, entity_id: str) -> str:
+    """Produces globally unique PKs per shop while preserving legacy IDs for STORE-001."""
+    if shop_id == STORE_1_ID:
+        return entity_id
+    return f"{shop_id}-{entity_id}"
+
+
+async def seed_sample_catalog_for_shop(
+    shop_id: str,
+    conn: Optional[Any] = None,
+    db_path: Optional[str] = None,
+    store_mode: Optional[str] = None,
+) -> int:
+    """
+    Async helper used during onboarding when `seed_sample_catalog=True`.
+    Seeds starter SKUs and batches strictly scoped to `shop_id` (portable SQLite & Postgres).
+    Uses prefixed PKs when `shop_id != 'STORE-001'` so multiple shops never collide.
+    Returns number of SKUs processed.
+    """
+    from datetime import datetime, timezone
+
+    skus_data = _get_starter_skus_data()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    owns_conn = conn is None
+
+    if owns_conn:
+        from apps.api.app.core.db import get_async_db_conn
+        async with get_async_db_conn() as owned_conn:
+            count = await _insert_starter_catalog_async(owned_conn, shop_id, skus_data, now_iso)
+            await owned_conn.commit()
+            return count
+
+    return await _insert_starter_catalog_async(conn, shop_id, skus_data, now_iso)
+
+
+async def _insert_starter_catalog_async(
+    conn: Any,
+    shop_id: str,
+    skus_data: List[Dict[str, Any]],
+    now_iso: str,
+) -> int:
+    """Inserts starter SKUs + batches strictly scoped to `shop_id` (idempotent)."""
+    is_pg = bool(getattr(conn, "is_postgres", False))
+    # Ensure mirror `stores` row exists for legacy FK integrity
+    await conn.execute(
+        """
+        INSERT INTO stores (id, shop_name, city, active_mode, token_version, created_at)
+        VALUES (?, '', '', 'kirana', 1, ?)
+        ON CONFLICT (id) DO NOTHING
+        """,
+        (shop_id, now_iso),
+    )
+
+    for s in skus_data:
+        sku_pk = _prefix_for_shop(shop_id, s["id"])
+        perishable_val: Any = bool(s.get("is_perishable", 0)) if is_pg else s.get("is_perishable", 0)
+        await conn.execute(
+            """
+            INSERT INTO skus (
+                id, store_id, shop_id, mode, name, hinglish_aliases_json, salt_name,
+                schedule_class, base_unit, pack_unit, pack_size, mrp_paise,
+                price_basis_qty, cost_paise, gst_rate_bps, warranty_months, barcode,
+                reorder_level, velocity_score, stock_base_qty,
+                strength, dosage_form, is_perishable
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            (
+                sku_pk,
+                shop_id,
+                shop_id,
+                s["mode"],
+                s["name"],
+                json.dumps(s["hinglish_aliases"]),
+                s["salt_name"],
+                s["schedule_class"],
+                s["base_unit"],
+                s["pack_unit"],
+                s["pack_size"],
+                s["mrp_paise"],
+                s.get("price_basis_qty", 1),
+                s["cost_paise"],
+                s["gst_rate_bps"],
+                s["warranty_months"],
+                s["barcode"],
+                s["reorder_level"],
+                s["velocity_score"],
+                s["stock_base_qty"],
+                s.get("strength"),
+                s.get("dosage_form"),
+                perishable_val,
+            ),
+        )
+
+        for b in s["batches"]:
+            batch_pk = _prefix_for_shop(shop_id, b["id"])
+            returned_val: Any = bool(b["returned_flag"]) if is_pg else b["returned_flag"]
+            await conn.execute(
+                """
+                INSERT INTO sku_batches (
+                    id, sku_id, shop_id, batch_no, expiry_date, qty_base,
+                    mrp_paise, distributor_name, returned_flag, returned_qty
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (id) DO NOTHING
+                """,
+                (
+                    batch_pk,
+                    sku_pk,
+                    shop_id,
+                    b["batch_no"],
+                    b["expiry_date"],
+                    b["qty_base"],
+                    b["mrp_paise"],
+                    b["distributor_name"],
+                    returned_val,
+                    b.get("returned_qty", 0.0),
+                ),
+            )
+
+    return len(skus_data)
+
+
+def seed_database(
+    db_path: Optional[str] = None,
+    force_reseed: bool = False,
+    shop_id: str = DEFAULT_DEMO_SHOP_ID,
+) -> None:
+    """
+    Seeds SQLite database with Store #1, 24+ domain accurate SKUs,
+    Khata customers (including Raju Sharma), batches, and genesis ledger events.
+    Anchored to 2026-11-23. Idempotent.
+
+    When called with a custom `shop_id` (not `'demo-shop'` / `'STORE-001'`), seeds
+    starter SKUs and batches strictly into that `shop_id` using prefixed PKs.
+    """
+    target_path = db_path or settings.SQLITE_DB_PATH
+    if force_reseed and os.path.exists(target_path):
+        for ext in ("", "-wal", "-shm"):
+            p = target_path + ext if ext else target_path
+            if os.path.exists(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
+    conn = init_sqlite_sync_conn(db_path)
+    try:
+        # Initialize schema if tables don't exist
+        schema_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "models", "schema.sql")
+        if os.path.exists(schema_path):
+            with open(schema_path, "r", encoding="utf-8") as f:
+                conn.executescript(f.read())
+
+        apply_migrations_sync(conn)
+
+        cur = conn.cursor()
+        ref_date = settings.DEMO_REFERENCE_DATE or DEFAULT_DEMO_DATE
+        skus_data = _get_starter_skus_data()
+
+        # Custom shop_id path: seed ONLY starter SKUs/batches scoped to that shop_id
+        if shop_id and shop_id not in (DEFAULT_DEMO_SHOP_ID, STORE_1_ID):
+            cur.execute(
+                """
+                INSERT INTO shops (
+                    id, owner_auth_id, email, shop_name, store_mode,
+                    onboarding_completed, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 'kirana', 0, ?, ?)
+                ON CONFLICT (id) DO NOTHING
+                """,
+                (shop_id, f"seed:{shop_id}", f"{shop_id}@seed.local", None, f"{ref_date}T08:00:00Z", f"{ref_date}T08:00:00Z"),
+            )
+            cur.execute(
+                """
+                INSERT INTO stores (id, shop_name, city, active_mode, token_version, created_at)
+                VALUES (?, '', '', 'kirana', 1, ?)
+                ON CONFLICT (id) DO NOTHING
+                """,
+                (shop_id, f"{ref_date}T08:00:00Z"),
+            )
+            for s in skus_data:
+                sku_pk = _prefix_for_shop(shop_id, s["id"])
+                cur.execute(
+                    """
+                    INSERT INTO skus (
+                        id, store_id, shop_id, mode, name, hinglish_aliases_json, salt_name,
+                        schedule_class, base_unit, pack_unit, pack_size, mrp_paise,
+                        price_basis_qty, cost_paise, gst_rate_bps, warranty_months, barcode,
+                        reorder_level, velocity_score, stock_base_qty,
+                        strength, dosage_form, is_perishable
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (id) DO NOTHING
+                    """,
+                    (
+                        sku_pk, shop_id, shop_id, s["mode"], s["name"],
+                        json.dumps(s["hinglish_aliases"]), s["salt_name"], s["schedule_class"],
+                        s["base_unit"], s["pack_unit"], s["pack_size"], s["mrp_paise"],
+                        s.get("price_basis_qty", 1), s["cost_paise"], s["gst_rate_bps"],
+                        s["warranty_months"], s["barcode"], s["reorder_level"],
+                        s["velocity_score"], s["stock_base_qty"], s.get("strength"),
+                        s.get("dosage_form"), s.get("is_perishable", 0),
+                    ),
+                )
+                for b in s["batches"]:
+                    batch_pk = _prefix_for_shop(shop_id, b["id"])
+                    cur.execute(
+                        """
+                        INSERT INTO sku_batches (
+                            id, sku_id, shop_id, batch_no, expiry_date, qty_base,
+                            mrp_paise, distributor_name, returned_flag, returned_qty
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT (id) DO NOTHING
+                        """,
+                        (
+                            batch_pk, sku_pk, shop_id, b["batch_no"], b["expiry_date"],
+                            b["qty_base"], b["mrp_paise"], b["distributor_name"],
+                            b["returned_flag"], b.get("returned_qty", 0.0),
+                        ),
+                    )
+            conn.commit()
+            return
+
+        # Default legacy Store #1 seed (keeps all existing tests 100% compatible)
+        cur.execute("SELECT COUNT(*) FROM stores WHERE id = ?", (STORE_1_ID,))
+        store_exists = cur.fetchone()[0] > 0
+        if store_exists:
+            return
+
+        pin_hash_val = hash_pin(DEFAULT_OFFLINE_PIN)
+
+        # Ensure STORE-001 exists in `shops` table for shop_id FK parity
+        cur.execute(
+            """
+            INSERT INTO shops (
+                id, owner_auth_id, email, shop_name, shop_phone, store_mode,
+                onboarding_completed, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 'kirana', 1, ?, ?)
+            ON CONFLICT (id) DO NOTHING
+            """,
+            (
+                STORE_1_ID,
+                f"legacy:{STORE_1_ID}",
+                "store001@vyaparvoice.local",
+                STORE_1_NAME,
+                "9829012345",
+                f"{ref_date}T08:00:00Z",
+                f"{ref_date}T08:00:00Z",
+            ),
+        )
+
+        # 1. Seed Store #1
+        cur.execute(
+            """
+            INSERT INTO stores (
+                id, shop_name, city, owner_phone, device_key, pin_hash,
+                active_mode, gstin, fssai_no, drug_license_no, bis_id,
+                bt_printer_enabled, bt_scale_enabled, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                STORE_1_ID,
+                STORE_1_NAME,
+                STORE_1_CITY,
+                "9829012345",
+                STORE_1_DEVICE_KEY,
+                pin_hash_val,
+                "kirana",
+                "08ABCDE1234F1Z5",
+                "12214024000123",
+                "RAJ-JPR-2024-D104",
+                "CM/L-8200145290",
+                1,
+                1,
+                f"{ref_date}T08:00:00Z"
+            )
+        )
+
+        # 2. Seed Demo OTP Challenge
+        cur.execute(
+            """
+            INSERT OR REPLACE INTO otp_challenges (phone, otp_hash, channel, expires_at, verified)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                "9829012345",
+                hash_pin("1234"),
+                "whatsapp",
+                f"{ref_date}T23:59:59Z",
+                1
+            )
+        )
+
         for s in skus_data:
             cur.execute(
                 """
                 INSERT INTO skus (
-                    id, store_id, mode, name, hinglish_aliases_json, salt_name,
+                    id, store_id, shop_id, mode, name, hinglish_aliases_json, salt_name,
                     schedule_class, base_unit, pack_unit, pack_size, mrp_paise,
                     price_basis_qty, cost_paise, gst_rate_bps, warranty_months, barcode,
                     reorder_level, velocity_score, stock_base_qty,
                     strength, dosage_form, is_perishable
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     s["id"],
+                    STORE_1_ID,
                     STORE_1_ID,
                     s["mode"],
                     s["name"],
@@ -783,12 +1000,13 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
                 cur.execute(
                     """
                     INSERT INTO sku_batches (
-                        id, sku_id, batch_no, expiry_date, qty_base, mrp_paise, distributor_name, returned_flag, returned_qty
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        id, sku_id, shop_id, batch_no, expiry_date, qty_base, mrp_paise, distributor_name, returned_flag, returned_qty
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         b["id"],
                         s["id"],
+                        STORE_1_ID,
                         b["batch_no"],
                         b["expiry_date"],
                         b["qty_base"],
@@ -842,10 +1060,10 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
         for c in customers:
             cur.execute(
                 """
-                INSERT INTO khata_customers (id, store_id, name, phone, balance_paise, last_tx_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO khata_customers (id, store_id, shop_id, name, phone, balance_paise, last_tx_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (c["id"], STORE_1_ID, c["name"], c["phone"], c["balance_paise"], c["last_tx_at"])
+                (c["id"], STORE_1_ID, STORE_1_ID, c["name"], c["phone"], c["balance_paise"], c["last_tx_at"])
             )
 
         # 5. Seed Genesis Ledger Event with valid SHA-256 hash chaining (Legacy hash_version = 1)
@@ -873,12 +1091,13 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
         cur.execute(
             """
             INSERT INTO ledger_events (
-                event_id, event_type, store_id, payload_json, prev_hash, event_hash, hash_version, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+                event_id, event_type, store_id, shop_id, payload_json, prev_hash, event_hash, hash_version, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
             """,
             (
                 genesis_event_id,
                 genesis_type,
+                STORE_1_ID,
                 STORE_1_ID,
                 genesis_payload,
                 genesis_prev_hash,
@@ -910,12 +1129,13 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
         cur.execute(
             """
             INSERT INTO ledger_events (
-                event_id, event_type, store_id, payload_json, prev_hash, event_hash, hash_version, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+                event_id, event_type, store_id, shop_id, payload_json, prev_hash, event_hash, hash_version, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
             """,
             (
                 udhaar_event_id,
                 udhaar_type,
+                STORE_1_ID,
                 STORE_1_ID,
                 udhaar_payload,
                 udhaar_prev_hash,
@@ -927,14 +1147,15 @@ def seed_database(db_path: Optional[str] = None, force_reseed: bool = False) -> 
         # 6. Seed ledger_anchor head for Store #1
         cur.execute(
             """
-            INSERT INTO ledger_anchor (store_id, last_seq_id, last_hash, updated_at)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO ledger_anchor (store_id, shop_id, last_seq_id, last_hash, updated_at)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(store_id) DO UPDATE SET
+                shop_id = excluded.shop_id,
                 last_seq_id = excluded.last_seq_id,
                 last_hash = excluded.last_hash,
                 updated_at = excluded.updated_at
             """,
-            (STORE_1_ID, 2, udhaar_hash, udhaar_created_at),
+            (STORE_1_ID, STORE_1_ID, 2, udhaar_hash, udhaar_created_at),
         )
 
         conn.commit()

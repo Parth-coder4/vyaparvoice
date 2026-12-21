@@ -13,6 +13,7 @@
   "dependencies": {
     "@leeoniya/ufuzzy": "^1.0.14",
     "@ricky0123/vad-react": "^0.0.28",
+    "@supabase/supabase-js": "^2.120.1",
     "clsx": "^2.1.1",
     "dexie": "^4.0.11",
     "dexie-react-hooks": "^1.1.7",
