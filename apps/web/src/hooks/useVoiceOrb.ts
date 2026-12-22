@@ -5,6 +5,7 @@ import { usePosStore, type StoreMode } from "@/store/posStore";
 import { apiClient } from "@/lib/apiClient";
 import { dexieDb, getCachedCustomers } from "@/lib/dexieDb";
 import { MASTER_SEED_SKUS } from "@/lib/fuzzyCatalog";
+import { isDemoMode } from "@/lib/demoFixtures";
 import { parseOfflineTranscript } from "@/lib/offlineVoiceParser";
 import {
   MobileVoiceRecorder,
@@ -335,7 +336,7 @@ export function useVoiceOrb(options: UseVoiceOrbOptions = {}) {
       mode: StoreMode,
       cartSnapshot?: any[]
     ): Promise<VoiceParseResponse> => {
-      let catalog = MASTER_SEED_SKUS;
+      let catalog = isDemoMode() ? MASTER_SEED_SKUS : [];
       let knownCustomers: string[] = [];
       try {
         const cachedSkus = await dexieDb.skus.toArray();

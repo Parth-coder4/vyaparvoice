@@ -34,7 +34,7 @@ import {
   dexieDb,
   savePendingReceipt,
   decrementLocalStock,
-  cacheCustomers,
+  replaceCachedCustomers,
   getCachedCustomers,
   updateLocalCustomerBalance,
   type ReceiptTrack,
@@ -374,9 +374,9 @@ export function CheckoutPosContent({
 
       try {
         const res = await apiClient.get<{ customers: CustomerOption[] }>("/api/v1/khata/customers");
-        if (mounted && res.data?.customers) {
+        if (mounted && Array.isArray(res.data?.customers)) {
           setCustomers(res.data.customers);
-          await cacheCustomers(res.data.customers as any);
+          await replaceCachedCustomers(res.data.customers as any);
         }
       } catch {
         // Keep existing cached list

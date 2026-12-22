@@ -1,7 +1,8 @@
 import { apiClient, ApiError, type CheckoutCommitPayload, type CheckoutItem, type CheckoutReceiptResponse } from "@/lib/apiClient";
 import {
   cacheCustomers,
-  cacheSkus,
+  replaceCachedCustomers,
+  replaceCachedSkus,
   getPendingCount,
   getPendingMutations,
   getPendingReceipts,
@@ -273,11 +274,11 @@ export async function flushPending(options?: FlushOptions): Promise<FlushResult>
             apiClient.get<{ items: SkuItem[] }>("/api/v1/catalog/skus"),
             apiClient.get<{ customers: LocalKhataCustomer[] }>("/api/v1/khata/customers"),
           ]);
-          if (catRes.status === "fulfilled" && catRes.value.data?.items) {
-            await cacheSkus(catRes.value.data.items);
+          if (catRes.status === "fulfilled" && Array.isArray(catRes.value.data?.items)) {
+            await replaceCachedSkus(catRes.value.data.items);
           }
-          if (custRes.status === "fulfilled" && custRes.value.data?.customers) {
-            await cacheCustomers(custRes.value.data.customers);
+          if (custRes.status === "fulfilled" && Array.isArray(custRes.value.data?.customers)) {
+            await replaceCachedCustomers(custRes.value.data.customers);
           }
         } catch {
           // Ignore background reconciliation errors

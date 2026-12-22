@@ -6,11 +6,16 @@ import { useAuthStore } from "@/store/authStore";
 import { usePosStore } from "@/store/posStore";
 import { ShopOnboardingModal } from "@/components/auth/ShopOnboardingModal";
 import { ToastHost } from "@/components/ui/ToastHost";
+import { VyaparEmblem } from "@/components/ui/VyaparEmblem";
 import { apiClient } from "@/lib/apiClient";
-import { cacheSkus, clearStoreSessionCaches, type SkuItem } from "@/lib/dexieDb";
+import {
+  clearStoreSessionCaches,
+  replaceCachedSkus,
+  type SkuItem,
+} from "@/lib/dexieDb";
 import { initSyncListeners } from "@/lib/syncQueue";
 import { isDemoMode } from "@/lib/demoFixtures";
-import { getSupabaseClient } from "@/lib/supabaseClient";
+import { getSupabaseAccessToken, getSupabaseClient } from "@/lib/supabaseClient";
 
 export interface AppShellProps {
   children: React.ReactNode;
@@ -48,7 +53,33 @@ export function AppShell({ children }: AppShellProps) {
     const hydrateSupabaseSession = async () => {
       try {
         if (pathname !== "/auth/callback") {
-          await useAuthStore.getState().syncShopProfile();
+          // Fast local token check first so unauthenticated users redirect immediately
+          // without waiting on a backend /api/v1/auth/me cold-start round-trip.
+          const supabaseToken = await getSupabaseAccessToken();
+          const currentState = useAuthStore.getState();
+          const hasLocalAuth =
+            Boolean(supabaseToken) ||
+            (Boolean(currentState.token) &&
+              (currentState.authProvider === "demo" ||
+                currentState.authProvider === "legacy"));
+
+          if (!hasLocalAuth) {
+            if (!cancelled) {
+              useAuthStore.setState({
+                token: null,
+                isAuthenticated: false,
+                shopProfile: null,
+                authProvider: null,
+                isAuthLoading: false,
+              });
+              setAuthChecked(true);
+            }
+            return;
+          }
+
+          if (supabaseToken) {
+            await useAuthStore.getState().syncShopProfile();
+          }
         }
       } finally {
         if (!cancelled) {
@@ -147,9 +178,9 @@ export function AppShell({ children }: AppShellProps) {
         { token: explicitToken }
       );
 
-      if (response.data?.items && response.data.items.length > 0) {
+      if (Array.isArray(response.data?.items)) {
         try {
-          await cacheSkus(response.data.items);
+          await replaceCachedSkus(response.data.items);
         } catch (cacheErr) {
           console.debug("Dexie cache error on boot:", cacheErr);
         }
@@ -175,6 +206,9 @@ export function AppShell({ children }: AppShellProps) {
     };
   }, [isAuthenticated, isPublicPage, mounted, syncCatalog, token]);
 
+  const isAuthed = isAuthenticated || Boolean(token);
+  const blockProtectedRender =
+    !isPublicPage && !isDemoMode() && (!mounted || !authChecked || !isAuthed);
   const showDemoBanner = mounted && (isDemoMode() || authProvider === "demo");
   const showOnboardingModal =
     mounted &&
@@ -194,7 +228,25 @@ export function AppShell({ children }: AppShellProps) {
           DEMO MODE ACTIVE — Sample Fixtures Loaded
         </div>
       )}
-      <main className="min-h-screen flex flex-col">{children}</main>
+      {blockProtectedRender ? (
+        <main
+          role="status"
+          aria-live="polite"
+          data-testid="auth-loading-gate"
+          className="min-h-screen bg-background text-text flex flex-col items-center justify-center gap-4 px-4"
+        >
+          <VyaparEmblem size={44} />
+          <div
+            aria-hidden="true"
+            className="w-6 h-6 rounded-full border-2 border-primary/25 border-t-primary animate-spin"
+          />
+          <p className="text-xs font-mono text-text/60">
+            Checking session...
+          </p>
+        </main>
+      ) : (
+        <main className="min-h-screen flex flex-col">{children}</main>
+      )}
       {showOnboardingModal && <ShopOnboardingModal open />}
       <ToastHost />
     </>

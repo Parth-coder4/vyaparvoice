@@ -166,6 +166,19 @@ export async function cacheSkus(items: SkuItem[]): Promise<void> {
   await dexieDb.skus.bulkPut(items);
 }
 
+/**
+ * Authoritatively replace cached SKUs with the active shop's latest server list,
+ * removing any stale or cross-shop SKUs (including when the server returns []).
+ */
+export async function replaceCachedSkus(items: SkuItem[]): Promise<void> {
+  await dexieDb.transaction("rw", dexieDb.skus, async () => {
+    await dexieDb.skus.clear();
+    if (items.length > 0) {
+      await dexieDb.skus.bulkPut(items);
+    }
+  });
+}
+
 export async function getCachedSkus(mode?: StoreMode, search?: string): Promise<SkuItem[]> {
   let collection = dexieDb.skus.toCollection();
   if (mode) {
@@ -391,6 +404,19 @@ export async function incrementLocalStock(
 // Khata Customers offline cache helpers
 export async function cacheCustomers(items: LocalKhataCustomer[]): Promise<void> {
   await dexieDb.customers.bulkPut(items);
+}
+
+/**
+ * Authoritatively replace cached Khata customers with the active shop's latest server list,
+ * removing any stale or cross-shop customers (including when the server returns []).
+ */
+export async function replaceCachedCustomers(items: LocalKhataCustomer[]): Promise<void> {
+  await dexieDb.transaction("rw", dexieDb.customers, async () => {
+    await dexieDb.customers.clear();
+    if (items.length > 0) {
+      await dexieDb.customers.bulkPut(items);
+    }
+  });
 }
 
 export async function getCachedCustomers(search?: string): Promise<LocalKhataCustomer[]> {

@@ -11,8 +11,14 @@ import { ManualStockSheet } from "@/components/stock/ManualStockSheet";
 import { usePosStore, type StoreMode } from "@/store/posStore";
 import { useAuthStore } from "@/store/authStore";
 import { apiClient } from "@/lib/apiClient";
-import { dexieDb, incrementLocalStock, savePendingMutation } from "@/lib/dexieDb";
+import {
+  dexieDb,
+  incrementLocalStock,
+  replaceCachedSkus,
+  savePendingMutation,
+} from "@/lib/dexieDb";
 import { MASTER_SEED_SKUS, calculateBaseUnits } from "@/lib/fuzzyCatalog";
+import { isDemoMode } from "@/lib/demoFixtures";
 import { parseRestockTranscript } from "@/lib/offlineVoiceParser";
 import { useVoiceOrb } from "@/hooks/useVoiceOrb";
 import { triggerAutoSync } from "@/lib/syncQueue";
@@ -33,21 +39,29 @@ export default function StockIntakePage() {
     "Augmentin 625 Duo 5 strip restock karo"
   );
   const [isVoiceSubmitting, setIsVoiceSubmitting] = React.useState(false);
-  const [storeCatalog, setStoreCatalog] = React.useState(MASTER_SEED_SKUS);
+  const [storeCatalog, setStoreCatalog] = React.useState<typeof MASTER_SEED_SKUS>(
+    () => (isDemoMode() ? MASTER_SEED_SKUS : [])
+  );
 
   React.useEffect(() => {
     let mounted = true;
     async function loadCatalog() {
       try {
-        const cached = await dexieDb.skus.toArray();
-        if (mounted && cached && cached.length > 0) {
-          setStoreCatalog(cached);
-        }
-      } catch {}
-      try {
         const res = await apiClient.get<{ items: typeof MASTER_SEED_SKUS }>("/api/v1/catalog/skus");
-        if (mounted && res.data?.items && res.data.items.length > 0) {
+        if (mounted && Array.isArray(res.data?.items)) {
           setStoreCatalog(res.data.items);
+          try {
+            await replaceCachedSkus(res.data.items);
+          } catch {}
+          return;
+        }
+      } catch {
+        // Offline fallback: load last cached SKUs for this shop
+      }
+      try {
+        const cached = await dexieDb.skus.toArray();
+        if (mounted && Array.isArray(cached) && cached.length > 0) {
+          setStoreCatalog(cached);
         }
       } catch {}
     }

@@ -175,7 +175,33 @@ function persistToken(token: string | null): void {
 
 const LAST_SHOP_STORAGE_KEY = "vyaparvoice_last_shop";
 const AUTH_PROVIDER_STORAGE_KEY = "vyaparvoice_auth_provider";
+const ACTIVE_SHOP_ID_STORAGE_KEY = "vyaparvoice_active_shop_id";
 const DEMO_TOKEN = "offline-demo-bearer-token-1234";
+
+function getStoredActiveShopId(): string | null {
+  if (typeof window !== "undefined" && window.localStorage) {
+    try {
+      return localStorage.getItem(ACTIVE_SHOP_ID_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function persistActiveShopId(shopId: string | null): void {
+  if (typeof window !== "undefined" && window.localStorage) {
+    try {
+      if (shopId) {
+        localStorage.setItem(ACTIVE_SHOP_ID_STORAGE_KEY, shopId);
+      } else {
+        localStorage.removeItem(ACTIVE_SHOP_ID_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors in restricted contexts
+    }
+  }
+}
 
 function normalizeStoreMode(mode: unknown): StoreMode {
   return mode === "medical" || mode === "electrical" ? mode : "kirana";
@@ -401,13 +427,18 @@ export const useAuthStore = create<AuthState>((set, get) => {
         ...response.data,
         store_mode: mode,
       };
-      const prevStoreId = get().storeId;
-      if (prevStoreId && prevStoreId !== profile.id) {
-        void clearStoreSessionCaches().catch(() => {});
+      const prevStoreId = get().storeId || getStoredActiveShopId();
+      if (prevStoreId !== profile.id) {
+        try {
+          await clearStoreSessionCaches();
+        } catch {
+          // Ignore Dexie errors in SSR/test contexts
+        }
         resetPosCartState(mode);
       } else {
         usePosStore.setState({ activeMode: mode });
       }
+      persistActiveShopId(profile.id);
       persistAuthProvider("supabase");
       set({
         token: supabaseToken,
@@ -502,6 +533,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
     const demoProfile = buildDemoShopProfile();
     persistToken(DEMO_TOKEN);
     persistAuthProvider("demo");
+    persistActiveShopId(DEMO_AUTH_DEFAULTS.storeId);
     usePosStore.setState({ activeMode: "kirana" });
     set({
       token: DEMO_TOKEN,
@@ -603,6 +635,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
     }
     persistToken(null);
     persistAuthProvider(null);
+    persistActiveShopId(null);
     void clearStoreSessionCaches().catch(() => {});
     resetPosCartState("kirana");
     set({
@@ -626,6 +659,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
   signOut: async () => {
     const activeToken = get().token;
     const provider = get().authProvider;
+    persistActiveShopId(null);
     await signOutWeb();
     if (activeToken && provider === "legacy") {
       void apiClient
@@ -634,6 +668,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
     }
     persistToken(null);
     persistAuthProvider(null);
+    persistActiveShopId(null);
     void clearStoreSessionCaches().catch(() => {});
     resetPosCartState("kirana");
     set({

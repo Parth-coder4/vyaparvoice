@@ -12,7 +12,7 @@ import { usePosStore } from "@/store/posStore";
 import { apiClient } from "@/lib/apiClient";
 import { triggerAutoSync } from "@/lib/syncQueue";
 import {
-  cacheCustomers,
+  replaceCachedCustomers,
   getCachedCustomers,
   saveLocalCustomer,
   updateLocalCustomerBalance,
@@ -53,7 +53,7 @@ export default function UdhaarLedgerPage() {
         }>("/api/v1/khata/customers");
         if (isMounted && custRes.data && Array.isArray(custRes.data.customers)) {
           setCustomers(custRes.data.customers);
-          await cacheCustomers(custRes.data.customers as any);
+          await replaceCachedCustomers(custRes.data.customers as any);
         }
       } catch {
         // Offline fallback maintains cached customers

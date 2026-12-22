@@ -7,7 +7,7 @@ import { ToastHost } from "@/components/ui/ToastHost";
 import { RadarAlertCard, type RadarAlertItem } from "@/components/radar/RadarAlertCard";
 import { usePosStore } from "@/store/posStore";
 import { apiClient } from "@/lib/apiClient";
-import { cacheSkus, dexieDb, type SkuItem } from "@/lib/dexieDb";
+import { dexieDb, replaceCachedSkus, type SkuItem } from "@/lib/dexieDb";
 import { MASTER_SEED_SKUS } from "@/lib/fuzzyCatalog";
 import { isDemoMode } from "@/lib/demoFixtures";
 import { cn } from "@/lib/utils";
@@ -130,10 +130,10 @@ export default function InventoryRadarPage() {
           if (res.data.reference_date) {
             setReferenceDate(res.data.reference_date);
           }
-          if (res.data.expiry_alerts && res.data.expiry_alerts.length > 0) {
+          if (Array.isArray(res.data.expiry_alerts)) {
             setExpiryAlerts(res.data.expiry_alerts);
           }
-          if (res.data.low_stock_alerts && res.data.low_stock_alerts.length > 0) {
+          if (Array.isArray(res.data.low_stock_alerts)) {
             setLowStockAlerts(res.data.low_stock_alerts);
           }
         }
@@ -153,24 +153,25 @@ export default function InventoryRadarPage() {
     let isMounted = true;
     async function fetchCatalogInventory() {
       try {
+        const res = await apiClient.get<{ items: SkuItem[] }>("/api/v1/catalog/skus");
+        if (isMounted && Array.isArray(res.data?.items)) {
+          setCatalogSkus(res.data.items);
+          try {
+            await replaceCachedSkus(res.data.items);
+          } catch {}
+          return;
+        }
+      } catch {
+        // Offline fallback: read last synced Dexie catalog for this shop
+      }
+
+      try {
         const cached = await dexieDb.skus.toArray();
-        if (isMounted && cached && cached.length > 0) {
+        if (isMounted && Array.isArray(cached) && cached.length > 0) {
           setCatalogSkus(cached);
         }
       } catch {
         // Dexie unavailable in SSR/tests
-      }
-
-      try {
-        const res = await apiClient.get<{ items: SkuItem[] }>("/api/v1/catalog/skus");
-        if (isMounted && res.data?.items) {
-          setCatalogSkus(res.data.items);
-          try {
-            await cacheSkus(res.data.items);
-          } catch {}
-        }
-      } catch {
-        // Offline fallback keeps Dexie / demo catalog
       }
     }
 
