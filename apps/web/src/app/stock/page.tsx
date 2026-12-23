@@ -198,21 +198,19 @@ export default function StockIntakePage() {
   };
 
   return (
-    <div className="min-h-screen bg-background text-text flex flex-col relative selection:bg-accent selection:text-white">
+    <div className="min-h-dvh bg-background text-text flex flex-col relative selection:bg-accent selection:text-white">
       {/* Toast Notification Host */}
       <ToastHost />
 
-      {/* Fixed Header */}
-      <header className="fixed top-0 w-full z-40 bg-surface/90 backdrop-blur-xl shadow-sm">
-        <TopStatusBar
-          shopName={shopName || storeProfile?.shop_name || "Shree Ganesh Retail and Medical"}
-          counterLabel={counterLabel || "Counter #1"}
-          deviceKey={deviceKey || "EDL-POS-JAIPUR-04"}
-        />
-      </header>
+      {/* Normal-flow Top Status Bar (prevents 360px wrapped-header clipping) */}
+      <TopStatusBar
+        shopName={shopName || storeProfile?.shop_name || "Shree Ganesh Retail and Medical"}
+        counterLabel={counterLabel || "Counter #1"}
+        deviceKey={deviceKey || "EDL-POS-JAIPUR-04"}
+      />
 
       {/* Main Content Area with pb-44 clearance above Voice Orb dock and bottom nav */}
-      <main className="flex-1 flex flex-col relative w-full pt-20 pb-44 px-3 sm:px-6 max-w-lg mx-auto">
+      <main className="flex-1 flex flex-col relative w-full pt-3 pb-44 px-3 sm:px-6 max-w-lg mx-auto">
         <div className="flex flex-col w-full space-y-4">
           {offlineMode && (
             <div
@@ -224,12 +222,11 @@ export default function StockIntakePage() {
             </div>
           )}
           {/* Segmented Intake Control Switcher + Compact Manual Button */}
-          {/* Constrained on 390px viewports so + Manual Stock never wraps */}
-          <div className="flex items-center gap-2 w-full">
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full">
             <div
               role="tablist"
               aria-label="Stock Intake Mode"
-              className="flex-1 bg-surface-container-high p-1 rounded-xl flex items-center justify-between shadow-inner"
+              className="flex-1 min-w-[240px] bg-surface-container-high p-1 rounded-xl flex items-center justify-between shadow-inner overflow-x-auto no-scrollbar"
             >
               <button
                 type="button"

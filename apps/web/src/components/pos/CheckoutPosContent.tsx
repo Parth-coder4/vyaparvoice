@@ -13,7 +13,6 @@ import { SaltSubstituteCard } from "@/components/pos/SaltSubstituteCard";
 import { StoreSetupModal } from "@/components/pos/StoreSetupModal";
 import { ThermalReceiptCard } from "@/components/ledger/ThermalReceiptCard";
 import {
-  useVoiceOrb,
   type VoiceClarification,
   type SaltSubstituteOption,
   type VoiceClarificationOption,
@@ -21,6 +20,7 @@ import {
   type VoiceParseResponse,
   type VoiceRepriceResponse,
 } from "@/hooks/useVoiceOrb";
+import { useHybridVoice } from "@/hooks/useHybridVoice";
 import { usePosStore, type StoreMode } from "@/store/posStore";
 import { useAuthStore } from "@/store/authStore";
 import {
@@ -427,9 +427,25 @@ export function CheckoutPosContent({
     rmsLevel,
     audioStatus,
     error: voiceError,
-  } = useVoiceOrb({
+    isAiDeepListening,
+    startAiDeepListen,
+    stopAiDeepListen,
+    lastAudioUrl,
+    replayLastAudio,
+    lastParsed,
+    confidenceTier,
+    retailIntent,
+    needsAiConfirmation,
+    confirmRetryWithAi,
+    updateParsedQty,
+    removeParsedDelta,
+    changeParsedIntent,
+    clearParsedCustomer,
+    parseLocalFirst,
+  } = useHybridVoice({
     mode: activeMode,
     onParsed: handleVoiceParsed,
+    contextualStrings: customers.map((c) => c.name).slice(0, 20),
   });
 
   const showOfflineBadge = isOfflineFallback || isOffline;
@@ -757,7 +773,7 @@ export function CheckoutPosContent({
   };
 
   return (
-    <div className="w-full min-h-screen flex flex-col bg-background text-text relative select-none">
+    <div className="w-full min-h-dvh flex flex-col bg-background text-text relative select-none">
       {/* Toast Notification Container */}
       <ToastHost />
 
@@ -902,8 +918,35 @@ export function CheckoutPosContent({
         rmsLevel={rmsLevel}
         audioStatus={audioStatus}
         engineMode={engineMode}
+        isAiDeepListening={isAiDeepListening}
+        onAiDeepListen={() => {
+          if (isAiDeepListening) {
+            void stopAiDeepListen();
+          } else {
+            void startAiDeepListen();
+          }
+        }}
+        lastAudioUrl={lastAudioUrl}
+        onReplayLastAudio={replayLastAudio}
+        parsedChips={
+          lastParsed || needsAiConfirmation
+            ? {
+                deltas: lastParsed?.deltas || [],
+                customerName: lastParsed?.customer_name,
+                retailIntent,
+                confidenceTier,
+                onUpdateQty: updateParsedQty,
+                onRemoveDelta: removeParsedDelta,
+                onChangeIntent: changeParsedIntent,
+                onClearCustomer: clearParsedCustomer,
+                onRetryWithAi: needsAiConfirmation
+                  ? () => void confirmRetryWithAi()
+                  : undefined,
+              }
+            : null
+        }
         onChipClick={(chip) => handleChipClick(chip, cartItems)}
-        onSubmitTranscript={(text) => parseTranscript(text, cartItems)}
+        onSubmitTranscript={(text) => void parseLocalFirst(text)}
         onToggleListening={toggleListening}
       />
 

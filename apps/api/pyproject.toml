@@ -36,3 +36,6 @@ pythonpath = [".", "../.."]
 filterwarnings = [
     "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning",
 ]
+
+[tool.pyrefly]
+search-path = [".", "../.."]

@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 interface TabItem {
   id: NavTab;
   label: string;
+  shortLabel: string;
   href: string;
   icon: (active: boolean) => React.ReactNode;
 }
@@ -16,6 +17,7 @@ const TABS: TabItem[] = [
   {
     id: "pos",
     label: "Checkout POS",
+    shortLabel: "POS",
     href: "/",
     icon: (active) => (
       <svg
@@ -37,6 +39,7 @@ const TABS: TabItem[] = [
   {
     id: "stock",
     label: "Stock Intake",
+    shortLabel: "Stock",
     href: "/stock",
     icon: (active) => (
       <svg
@@ -58,6 +61,7 @@ const TABS: TabItem[] = [
   {
     id: "radar",
     label: "Inventory Radar",
+    shortLabel: "Radar",
     href: "/radar",
     icon: (active) => (
       <svg
@@ -79,6 +83,7 @@ const TABS: TabItem[] = [
   {
     id: "bills",
     label: "Bills",
+    shortLabel: "Bills",
     href: "/bills",
     icon: (active) => (
       <svg
@@ -100,6 +105,7 @@ const TABS: TabItem[] = [
   {
     id: "ledger",
     label: "Udhaar Ledger",
+    shortLabel: "Ledger",
     href: "/ledger",
     icon: (active) => (
       <svg
@@ -145,8 +151,9 @@ export function BottomTabNav({
       role="navigation"
       aria-label="Main Navigation"
       // CRITICAL layout contract (NFR3): BottomTabNav is fixed bottom-0 h-16
+      // box-content + pb-safe keeps the interactive bar 64px tall while extending beneath gesture bars
       className={cn(
-        "fixed bottom-0 left-0 right-0 h-16 z-40 bg-surface border-t border-text/10",
+        "fixed bottom-0 left-0 right-0 h-16 box-content pb-safe px-safe z-40 bg-surface border-t border-text/10",
         "flex items-center justify-around px-1 sm:px-2 select-none",
         className
       )}
@@ -173,7 +180,8 @@ export function BottomTabNav({
           >
             {tab.icon(isActive)}
             <span className="text-[10px] sm:text-[11px] leading-tight mt-0.5 whitespace-nowrap">
-              {tab.label}
+              <span className="sm:hidden">{tab.shortLabel}</span>
+              <span className="hidden sm:inline">{tab.label}</span>
             </span>
           </Link>
         );

@@ -329,7 +329,7 @@ export default function InventoryRadarPage() {
   ];
 
   return (
-    <div className="min-h-screen bg-background text-text flex flex-col">
+    <div className="min-h-dvh bg-background text-text flex flex-col">
       <TopStatusBar />
       <ToastHost />
 
@@ -460,7 +460,7 @@ export default function InventoryRadarPage() {
                   aria-pressed={isSelected}
                   onClick={() => setStockViewFilter(opt.id)}
                   className={cn(
-                    "min-h-[38px] px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold whitespace-nowrap transition-all cursor-pointer",
+                    "min-h-[44px] px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold whitespace-nowrap transition-all cursor-pointer",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary",
                     isSelected
                       ? "bg-secondary text-white shadow-sm"

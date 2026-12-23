@@ -367,7 +367,7 @@ export function KhataList({
                         setTxType("udhaar");
                       }
                     }}
-                    className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-error/10 text-error border border-error/30 text-xs font-bold hover:bg-error/20 cursor-pointer"
+                    className="min-h-[44px] px-2.5 py-1.5 rounded-lg bg-error/10 text-error border border-error/30 text-xs font-bold hover:bg-error/20 cursor-pointer"
                   >
                     + Udhaar
                   </button>
@@ -381,7 +381,7 @@ export function KhataList({
                         setTxType("jama");
                       }
                     }}
-                    className="min-h-[38px] px-2.5 py-1.5 rounded-lg bg-primary/10 text-primary border border-primary/30 text-xs font-bold hover:bg-primary/20 cursor-pointer"
+                    className="min-h-[44px] px-2.5 py-1.5 rounded-lg bg-primary/10 text-primary border border-primary/30 text-xs font-bold hover:bg-primary/20 cursor-pointer"
                   >
                     ✓ Jama
                   </button>
@@ -389,7 +389,7 @@ export function KhataList({
                     type="button"
                     onClick={() => handleReminder(cust)}
                     aria-label={`Send WhatsApp payment reminder to ${cust.name} for ₹${balanceRs}`}
-                    className="min-h-[38px] px-3 py-1.5 rounded-lg bg-secondary/15 text-secondary border border-secondary/30 hover:bg-secondary hover:text-white font-semibold text-xs flex items-center gap-1.5 active:scale-95 transition-all shadow-sm cursor-pointer"
+                    className="min-h-[44px] px-3 py-1.5 rounded-lg bg-secondary/15 text-secondary border border-secondary/30 hover:bg-secondary hover:text-white font-semibold text-xs flex items-center gap-1.5 active:scale-95 transition-all shadow-sm cursor-pointer"
                   >
                     <svg
                       className="w-4 h-4"

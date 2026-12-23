@@ -41,7 +41,7 @@ export function Modal({
       aria-modal="true"
       aria-labelledby={title ? titleId : undefined}
       aria-describedby={description ? descId : undefined}
-      className="fixed inset-0 z-50 flex items-center justify-center p-md bg-text/40 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-md pt-safe pb-safe bg-text/40 backdrop-blur-xs"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -51,7 +51,7 @@ export function Modal({
       <div
         className={cn(
           "w-full max-w-lg bg-surface text-text rounded-md shadow-md border border-text/10 p-md relative",
-          "flex flex-col gap-4 max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in-95",
+          "flex flex-col gap-4 max-h-[90dvh] overflow-y-auto animate-in fade-in zoom-in-95",
           className
         )}
       >

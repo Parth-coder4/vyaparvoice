@@ -504,7 +504,7 @@ export function CheckoutCart({
                   data-testid="btn-customer-mode-random"
                   onClick={() => handleSelectNameMode("random")}
                   className={cn(
-                    "min-h-[36px] px-2.5 py-1 rounded text-xs font-mono font-bold transition-colors cursor-pointer",
+                    "min-h-[44px] px-2.5 py-1 rounded text-xs font-mono font-bold transition-colors cursor-pointer",
                     effectiveNameMode === "random"
                       ? "bg-secondary text-surface"
                       : "text-text/70 hover:text-text"
@@ -519,7 +519,7 @@ export function CheckoutCart({
                   data-testid="btn-customer-mode-manual"
                   onClick={() => handleSelectNameMode("manual")}
                   className={cn(
-                    "min-h-[36px] px-2.5 py-1 rounded text-xs font-mono font-bold transition-colors cursor-pointer",
+                    "min-h-[44px] px-2.5 py-1 rounded text-xs font-mono font-bold transition-colors cursor-pointer",
                     effectiveNameMode === "manual"
                       ? "bg-primary text-surface"
                       : "text-text/70 hover:text-text"

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { useAuthStore, type StoreSetupRequest } from "@/store/authStore";
 import { usePosStore, type StoreMode } from "@/store/posStore";
 import { cn } from "@/lib/utils";
+import { apiClient } from "@/lib/apiClient";
 
 export interface StoreSetupModalProps {
   open: boolean;
@@ -95,6 +96,17 @@ export function StoreSetupModal({
     try {
       await saveSetup(payload);
       setActiveMode(primaryMode);
+
+      const trimmedPin = counterPin.trim();
+      if (/^\d{4}$/.test(trimmedPin)) {
+        try {
+          await apiClient.post("/api/v1/auth/change-pin", {
+            new_pin: trimmedPin,
+          });
+        } catch {
+          // Non-fatal if offline or backend not yet restarted
+        }
+      }
 
       addToast({
         type: "info",

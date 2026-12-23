@@ -4,6 +4,7 @@ Contract Version: v1.0 (Endpoints E6 & E7).
 """
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from apps.api.app.core.database import get_db
 from apps.api.app.core.security import CurrentShop, get_current_shop
 from apps.api.app.mocks.voice_ocr_stubs import (
@@ -13,6 +14,7 @@ from apps.api.app.mocks.voice_ocr_stubs import (
     VoiceRepriceResponse,
 )
 from apps.api.app.services.voice_ai_service import (
+    GroqQuotaExceededError,
     VoiceParseRequest,
     VoiceParseResponse,
     voice_ai_service,
@@ -30,13 +32,23 @@ async def parse_voice(
     req: VoiceParseRequest,
     current_shop: CurrentShop = Depends(get_current_shop),
     db=Depends(get_db),
-) -> VoiceParseResponse:
+):
     """
     Contract E6: POST /api/v1/voice/parse
     Parses speech transcripts, Indian fractions, loose units, mid-sentence corrections,
     and Khata udhaar commands with sub-150ms deterministic local edge execution.
     """
-    return await voice_ai_service.parse_voice(req, store_id=current_shop.id, db=db)
+    try:
+        return await voice_ai_service.parse_voice(req, store_id=current_shop.id, db=db)
+    except GroqQuotaExceededError as exc:
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(exc.retry_after)},
+            content={
+                "error": "GROQ_QUOTA_EXCEEDED",
+                "retry_after": exc.retry_after,
+            },
+        )
 
 
 @router.post(

@@ -481,7 +481,7 @@ export function ManualStockSheet({
       aria-labelledby="manual-stock-title"
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex flex-col justify-end sm:items-center sm:justify-center p-0 sm:p-4"
     >
-      <div className="w-full max-h-[92vh] sm:max-w-lg bg-surface rounded-t-2xl sm:rounded-2xl shadow-xl flex flex-col overflow-hidden pb-safe border border-surface-container-high animate-in slide-in-from-bottom duration-200">
+      <div className="w-full max-h-[92dvh] sm:max-w-lg bg-surface rounded-t-2xl sm:rounded-2xl shadow-xl flex flex-col overflow-hidden pb-safe border border-surface-container-high animate-in slide-in-from-bottom duration-200">
         {/* Sheet Handle & Header */}
         <div className="p-3.5 bg-surface-container-low border-b border-surface-container flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -498,7 +498,7 @@ export function ManualStockSheet({
               type="button"
               onClick={onClose}
               aria-label="Close manual stock entry"
-              className="w-8 h-8 rounded-full bg-surface-container-high flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors"
+              className="min-h-[44px] min-w-[44px] rounded-full bg-surface-container-high flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest transition-colors"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
@@ -515,7 +515,7 @@ export function ManualStockSheet({
               type="button"
               onClick={() => setMode("kirana")}
               className={cn(
-                "flex-1 py-1.5 rounded-lg font-label-caps text-label-caps transition-all text-center min-h-[36px]",
+                "flex-1 py-1.5 rounded-lg font-label-caps text-label-caps transition-all text-center min-h-[44px]",
                 mode === "kirana"
                   ? "bg-surface-container-lowest text-primary font-bold shadow-sm"
                   : "text-on-surface-variant hover:text-on-surface"
@@ -527,7 +527,7 @@ export function ManualStockSheet({
               type="button"
               onClick={() => setMode("medical")}
               className={cn(
-                "flex-1 py-1.5 rounded-lg font-label-caps text-label-caps transition-all text-center min-h-[36px]",
+                "flex-1 py-1.5 rounded-lg font-label-caps text-label-caps transition-all text-center min-h-[44px]",
                 mode === "medical"
                   ? "bg-surface-container-lowest text-primary font-bold shadow-sm"
                   : "text-on-surface-variant hover:text-on-surface"
@@ -539,7 +539,7 @@ export function ManualStockSheet({
               type="button"
               onClick={() => setMode("electrical")}
               className={cn(
-                "flex-1 py-1.5 rounded-lg font-label-caps text-label-caps transition-all text-center min-h-[36px]",
+                "flex-1 py-1.5 rounded-lg font-label-caps text-label-caps transition-all text-center min-h-[44px]",
                 mode === "electrical"
                   ? "bg-surface-container-lowest text-primary font-bold shadow-sm"
                   : "text-on-surface-variant hover:text-on-surface"
@@ -646,7 +646,7 @@ export function ManualStockSheet({
                 onClick={handleRecordAlias}
                 disabled={isRecordingAlias}
                 aria-label="Tap to Record Hinglish Alias"
-                className="text-primary font-bold font-label-caps text-[10px] flex items-center gap-1 hover:underline min-h-[30px]"
+                className="text-primary font-bold font-label-caps text-[10px] flex items-center gap-1 hover:underline min-h-[44px]"
               >
                 <svg
                   className={cn("w-3.5 h-3.5 text-secondary", isRecordingAlias && "animate-pulse text-error")}
@@ -733,7 +733,7 @@ export function ManualStockSheet({
                         setPackSize(24);
                       }}
                       className={cn(
-                        "flex-1 py-1 text-center font-label-caps text-[10px] font-bold rounded min-h-[30px]",
+                        "flex-1 py-1 text-center font-label-caps text-[10px] font-bold rounded min-h-[44px]",
                         selectedUnit === "peti"
                           ? "bg-surface-container-lowest text-primary shadow-sm"
                           : "text-on-surface-variant"
@@ -750,7 +750,7 @@ export function ManualStockSheet({
                         setPackSize(1000);
                       }}
                       className={cn(
-                        "flex-1 py-1 text-center font-label-caps text-[10px] font-bold rounded min-h-[30px]",
+                        "flex-1 py-1 text-center font-label-caps text-[10px] font-bold rounded min-h-[44px]",
                         selectedUnit === "kg"
                           ? "bg-surface-container-lowest text-primary shadow-sm"
                           : "text-on-surface-variant"
@@ -860,7 +860,7 @@ export function ManualStockSheet({
                         setBaseUnit("tab");
                       }}
                       className={cn(
-                        "flex-1 py-1 text-center font-label-caps text-[10px] font-bold rounded min-h-[30px]",
+                        "flex-1 py-1 text-center font-label-caps text-[10px] font-bold rounded min-h-[44px]",
                         packSize === 10
                           ? "bg-surface-container-lowest text-primary shadow-sm"
                           : "text-on-surface-variant"
@@ -877,7 +877,7 @@ export function ManualStockSheet({
                         setBaseUnit("tab");
                       }}
                       className={cn(
-                        "flex-1 py-1 text-center font-label-caps text-[10px] font-bold rounded min-h-[30px]",
+                        "flex-1 py-1 text-center font-label-caps text-[10px] font-bold rounded min-h-[44px]",
                         packSize === 15
                           ? "bg-surface-container-lowest text-primary shadow-sm"
                           : "text-on-surface-variant"
@@ -1013,7 +1013,7 @@ export function ManualStockSheet({
                         setPackSize(90);
                       }}
                       className={cn(
-                        "flex-1 py-1 text-center font-label-caps text-[10px] font-bold rounded min-h-[30px]",
+                        "flex-1 py-1 text-center font-label-caps text-[10px] font-bold rounded min-h-[44px]",
                         selectedUnit === "coil"
                           ? "bg-surface-container-lowest text-primary shadow-sm"
                           : "text-on-surface-variant"
@@ -1030,7 +1030,7 @@ export function ManualStockSheet({
                         setPackSize(1);
                       }}
                       className={cn(
-                        "flex-1 py-1 text-center font-label-caps text-[10px] font-bold rounded min-h-[30px]",
+                        "flex-1 py-1 text-center font-label-caps text-[10px] font-bold rounded min-h-[44px]",
                         selectedUnit === "pcs"
                           ? "bg-surface-container-lowest text-primary shadow-sm"
                           : "text-on-surface-variant"
@@ -1074,7 +1074,7 @@ export function ManualStockSheet({
                         type="button"
                         onClick={() => setWarrantyMonths(m)}
                         className={cn(
-                          "flex-1 py-1 text-center font-label-caps text-[9px] font-bold rounded min-h-[28px]",
+                          "flex-1 py-1 text-center font-label-caps text-[9px] font-bold rounded min-h-[44px]",
                           warrantyMonths === m
                             ? "bg-surface-container-lowest text-primary shadow-sm"
                             : "text-on-surface-variant"

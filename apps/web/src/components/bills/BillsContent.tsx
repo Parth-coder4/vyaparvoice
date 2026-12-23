@@ -22,6 +22,8 @@ import {
   type ReceiptTrack,
 } from "@/lib/dexieDb";
 import { cn } from "@/lib/utils";
+import { DEMO_STORE_PROFILE } from "@/lib/demoFixtures";
+import { MASTER_SEED_SKUS } from "@/lib/fuzzyCatalog";
 
 export interface ReceiptSummaryItem {
   id: string;
@@ -387,10 +389,16 @@ export function BillsContent({ offlineMode: propOffline }: BillsContentProps) {
 
       if (bill.pendingReceipt) {
         const local = bill.pendingReceipt;
-        let skuNameById = new Map<string, string>();
+        const skuNameById = new Map<string, string>(
+          MASTER_SEED_SKUS.map((s) => [s.sku_id, s.name])
+        );
         try {
           const cachedSkus = await dexieDb.skus.toArray();
-          skuNameById = new Map(cachedSkus.map((s) => [s.sku_id, s.name]));
+          for (const s of cachedSkus) {
+            if (s.sku_id && s.name) {
+              skuNameById.set(s.sku_id, s.name);
+            }
+          }
         } catch {
           // Ignore Dexie lookup failure
         }
@@ -399,16 +407,28 @@ export function BillsContent({ offlineMode: propOffline }: BillsContentProps) {
           (raw) => {
             const it = raw as Record<string, unknown>;
             const skuId = String(it.sku_id ?? "");
+            const qty = Number(it.qty ?? 1);
+            const rawLinePaise = Number(
+              it.line_total_paise ?? it.amount_paise ?? 0
+            );
+            const unitPricePaise = Number(it.unit_price_paise ?? 0);
+            const computedLinePaise =
+              rawLinePaise > 0
+                ? rawLinePaise
+                : unitPricePaise > 0
+                ? Math.round(unitPricePaise * qty)
+                : 0;
             return {
               sku_id: skuId,
               sku_name: String(
-                it.sku_name ?? it.name ?? skuNameById.get(skuId) ?? skuId
+                it.sku_name ??
+                  it.name ??
+                  skuNameById.get(skuId) ??
+                  skuId
               ),
-              qty: Number(it.qty ?? 1),
+              qty,
               unit: String(it.unit ?? ""),
-              line_total_paise: Number(
-                it.line_total_paise ?? it.amount_paise ?? 0
-              ),
+              line_total_paise: computedLinePaise,
               batch_no: it.batch_no ? String(it.batch_no) : undefined,
             };
           }
@@ -417,7 +437,11 @@ export function BillsContent({ offlineMode: propOffline }: BillsContentProps) {
         const totalPaise = computePendingTotalPaise(local);
         setSelectedFullReceipt({
           receipt_id: local.receipt_id,
-          store_name: local.store_name || shopName || "VyaparVoice POS",
+          store_name:
+            local.store_name ||
+            shopName ||
+            useAuthStore.getState().storeProfile?.shop_name ||
+            DEMO_STORE_PROFILE.shop_name,
           device_key: local.device_key || deviceKey || "EDL-POS-JAIPUR-04",
           mode: local.mode,
           track: local.track === "kaccha_ledger" ? "estimate" : local.track,
@@ -472,7 +496,7 @@ export function BillsContent({ offlineMode: propOffline }: BillsContentProps) {
   };
 
   return (
-    <div className="min-h-screen bg-background text-text flex flex-col">
+    <div className="min-h-dvh bg-background text-text flex flex-col">
       <TopStatusBar
         shopName={shopName || undefined}
         counterLabel={counterLabel || undefined}
@@ -579,7 +603,7 @@ export function BillsContent({ offlineMode: propOffline }: BillsContentProps) {
                 aria-pressed={paymentFilter === opt.id}
                 onClick={() => setPaymentFilter(opt.id)}
                 className={cn(
-                  "min-h-[40px] px-3 py-1 rounded-lg text-[11px] font-mono font-bold whitespace-nowrap transition-all cursor-pointer",
+                  "min-h-[44px] px-3 py-1 rounded-lg text-[11px] font-mono font-bold whitespace-nowrap transition-all cursor-pointer",
                   paymentFilter === opt.id
                     ? "bg-secondary text-white shadow-sm"
                     : "bg-surface text-text/70 border border-text/15 hover:bg-text/5"

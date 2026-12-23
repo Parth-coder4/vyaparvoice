@@ -387,7 +387,7 @@ export function BarcodeScannerPanel({
             <button
               type="button"
               onClick={stopCamera}
-              className="px-3 py-1.5 rounded-lg bg-surface-container-high text-on-surface font-label-caps text-[11px] font-bold flex items-center gap-1 min-h-[36px]"
+              className="px-3 py-1.5 rounded-lg bg-surface-container-high text-on-surface font-label-caps text-[11px] font-bold flex items-center gap-1 min-h-[44px]"
             >
               Stop Camera
             </button>
@@ -395,7 +395,7 @@ export function BarcodeScannerPanel({
             <button
               type="button"
               onClick={startCamera}
-              className="px-3 py-1.5 rounded-lg bg-primary text-white font-label-caps text-[11px] font-bold flex items-center gap-1 shadow-sm min-h-[36px]"
+              className="px-3 py-1.5 rounded-lg bg-primary text-white font-label-caps text-[11px] font-bold flex items-center gap-1 shadow-sm min-h-[44px]"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path
@@ -409,7 +409,7 @@ export function BarcodeScannerPanel({
             </button>
           )}
 
-          <label className="cursor-pointer px-3 py-1.5 rounded-lg bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-caps text-[11px] font-semibold flex items-center gap-1 min-h-[36px]">
+          <label className="cursor-pointer px-3 py-1.5 rounded-lg bg-surface-container-high hover:bg-surface-container-highest text-on-surface font-label-caps text-[11px] font-semibold flex items-center gap-1 min-h-[44px]">
             <svg className="w-4 h-4 text-on-surface-variant" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
             </svg>
@@ -467,28 +467,28 @@ export function BarcodeScannerPanel({
             <button
               type="button"
               onClick={() => handleLookupCode("8901030010014", "EAN-13")}
-              className="px-2.5 py-1 rounded-full bg-surface-container-lowest border border-outline-variant hover:border-primary font-label-caps text-[10px] font-semibold text-on-surface min-h-[30px]"
+              className="px-2.5 py-1 rounded-full bg-surface-container-lowest border border-outline-variant hover:border-primary font-label-caps text-[10px] font-semibold text-on-surface min-h-[44px]"
             >
               Kirana: Tata Salt (8901030010014)
             </button>
             <button
               type="button"
               onClick={() => handleLookupCode("8901719101010", "EAN-13")}
-              className="px-2.5 py-1 rounded-full bg-surface-container-lowest border border-outline-variant hover:border-primary font-label-caps text-[10px] font-semibold text-on-surface min-h-[30px]"
+              className="px-2.5 py-1 rounded-full bg-surface-container-lowest border border-outline-variant hover:border-primary font-label-caps text-[10px] font-semibold text-on-surface min-h-[44px]"
             >
               Kirana: Parle-G 80g (8901719101010)
             </button>
             <button
               type="button"
               onClick={() => handleLookupCode("8901117305003", "DataMatrix")}
-              className="px-2.5 py-1 rounded-full bg-surface-container-lowest border border-outline-variant hover:border-primary font-label-caps text-[10px] font-semibold text-on-surface min-h-[30px]"
+              className="px-2.5 py-1 rounded-full bg-surface-container-lowest border border-outline-variant hover:border-primary font-label-caps text-[10px] font-semibold text-on-surface min-h-[44px]"
             >
               Medical 2D: Azithral 500
             </button>
             <button
               type="button"
               onClick={() => handleLookupCode("8902123450166", "DataMatrix")}
-              className="px-2.5 py-1 rounded-full bg-surface-container-lowest border border-outline-variant hover:border-primary font-label-caps text-[10px] font-semibold text-on-surface min-h-[30px]"
+              className="px-2.5 py-1 rounded-full bg-surface-container-lowest border border-outline-variant hover:border-primary font-label-caps text-[10px] font-semibold text-on-surface min-h-[44px]"
             >
               Electrical 2D: Havells 16A MCB
             </button>

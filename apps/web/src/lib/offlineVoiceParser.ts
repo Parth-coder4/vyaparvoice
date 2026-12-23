@@ -38,15 +38,17 @@ const DEV_CONSONANTS: Record<string, string> = {
 const DEV_WORD_OVERRIDES: Record<string, string> = {
   और: "aur", तथा: "tatha", चीनी: "chini", शक्कर: "sakkar",
   नारियल: "nariyal", तेल: "tel", नमक: "namak", आटा: "aata",
-  मैगी: "maggi", पार्ले: "parle", बिस्किट: "biscuit", चाय: "chai",
+  मैगी: "maggi", पार्ले: "parle", पार्ली: "parle", पारले: "parle", जी: "g", बिस्किट: "biscuit", बिस्कुट: "biscuit", चाय: "chai",
+  क्रोसिन: "crocin", क्रॉसिंग: "crocin", क्रॉसिन: "crocin",
   पत्ती: "patti", पाव: "paav", आधा: "aadha", आधी: "aadhi",
-  "डेढ़": "dedh", ढाई: "dhai", सवा: "sava", पौने: "paune",
+  "डेढ़": "dedh", ढाई: "dhai", सवा: "sava", पौना: "pauna", पौने: "paune", "साढ़े": "sadhe", साढे: "sadhe",
   एक: "ek", दो: "do", तीन: "teen", चार: "chaar",
   पांच: "paanch", "पाँच": "paanch", छह: "chhah", सात: "saat",
   आठ: "aath", नौ: "nau", दस: "das", पंद्रह: "pandrah",
   बीस: "bees", तीस: "tees", चालीस: "chaalis", पचास: "pachaas",
-  सौ: "sau", हजार: "hazaar", "हज़ार": "hazaar",
+  सौ: "sau", हजार: "hazaar", "हज़ार": "hazaar", दर्जन: "darjan", "दर्ज़न": "darjan",
   किलो: "kilo", ग्राम: "gram", लीटर: "litre", मीटर: "meter",
+  बोतल: "bottle", डिब्बा: "dibba", डिब्बे: "dibba",
   गोली: "goli", गोलियां: "goliya", पत्ता: "patta", पेटी: "peti",
   पैकेट: "packet", स्ट्रिप: "strip", स्ट्रिप्स: "strips",
   टैब: "tab", टैब्स: "tabs", टैबलेट: "tablet", टैबलेट्स: "tablets",
@@ -58,6 +60,8 @@ const DEV_WORD_OVERRIDES: Record<string, string> = {
   वाला: "wala", वाली: "wali", वाले: "wale",
   रुपये: "rupaye", रुपए: "rupaye", खाते: "khate", खाता: "khata",
   उधार: "udhaar", बाकी: "baki", में: "mein", मे: "mein",
+  लिखो: "likho", लिख: "likh", जमा: "jama", दिए: "diye", दिये: "diye",
+  पेमेंट: "payment", बिल: "bill", बेचा: "becha",
   के: "ke", का: "ka", की: "ki", हटा: "hata", हटाओ: "hatao",
   निकाल: "nikal", वापस: "wapas", नहीं: "nahi", नही: "nahi",
   करो: "karo", जोड़: "jod", जोड़ो: "jodo", जोड़ें: "jodo",
@@ -129,13 +133,19 @@ const HINDI_NUMBERS: Record<string, number> = {
   ek: 1, do: 2, teen: 3, tin: 3, chaar: 4, char: 4,
   paanch: 5, panch: 5, chhe: 6, che: 6, chhah: 6,
   saat: 7, aath: 8, ath: 8, nau: 9, das: 10, dus: 10,
-  gyarah: 11, baarah: 12, bara: 12, terah: 13, chaudah: 14,
-  pandrah: 15, pandra: 15, solah: 16, sola: 16, satrah: 17,
-  atharah: 18, athaarah: 18, unnees: 19, unnis: 19,
-  bees: 20, bis: 20, pachees: 25, pachis: 25, tees: 30,
-  battis: 32, batis: 32, chaalis: 40, pachaas: 50, pachas: 50,
-  saath: 60, sattar: 70, pachattar: 75, assi: 80, nabbe: 90,
-  sau: 100, hazaar: 1000, hazar: 1000,
+  gyarah: 11, gyaarah: 11, baarah: 12, barah: 12, bara: 12, darjan: 12, dozen: 12,
+  terah: 13, chaudah: 14, chodah: 14, pandrah: 15, pandra: 15,
+  solah: 16, sola: 16, satrah: 17, atharah: 18, athaarah: 18, unnees: 19, unnis: 19,
+  bees: 20, bis: 20, ikkees: 21, ikkis: 21, baaees: 22, bais: 22, teees: 23, teis: 23,
+  chaubees: 24, chaubis: 24, pachees: 25, pachis: 25, chhabbees: 26, chhabbis: 26,
+  sattaees: 27, sattais: 27, atthaees: 28, atthais: 28, untees: 29, untis: 29,
+  tees: 30, tis: 30, ikattees: 31, battis: 32, batis: 32, taintees: 33, chauntees: 34,
+  paintees: 35, paintis: 35, chhattees: 36, saintees: 37, adtees: 38, untaalees: 39,
+  chaalis: 40, chalis: 40, iktaalees: 41, bayaalees: 42, taintaalees: 43, chauvaalees: 44,
+  paintaalees: 45, paintalis: 45, chhiyaalees: 46, saintaalees: 47, adtaalees: 48, unchaas: 49,
+  pachaas: 50, pachas: 50, pachpan: 55, saath: 60, sath: 60, painsath: 65,
+  sattar: 70, pachattar: 75, assi: 80, nabbe: 90,
+  sau: 100, so: 100, hazaar: 1000, hazar: 1000,
   one: 1, two: 2, three: 3, four: 4, five: 5,
   six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
   eleven: 11, twelve: 12, fifteen: 15, twenty: 20,
@@ -143,11 +153,11 @@ const HINDI_NUMBERS: Record<string, number> = {
 };
 
 const INDIAN_FRACTIONS: Record<string, number> = {
-  paav: 0.25, pao: 0.25, pow: 0.25,
-  aadha: 0.5, adha: 0.5, adhaa: 0.5, half: 0.5,
-  paun: 0.75, paune: 0.75,
-  sawa: 1.25, sawaa: 1.25,
-  dedh: 1.5, deydh: 1.5, dhed: 1.5,
+  paav: 0.25, pav: 0.25, pao: 0.25, pow: 0.25,
+  aadha: 0.5, adha: 0.5, adhaa: 0.5, aadhi: 0.5, half: 0.5,
+  paun: 0.75, pauna: 0.75, paune: 0.75,
+  sawa: 1.25, sava: 1.25, sawaa: 1.25,
+  dedh: 1.5, derh: 1.5, deydh: 1.5, dhed: 1.5,
   dhai: 2.5, dhaai: 2.5,
 };
 
@@ -165,6 +175,12 @@ const COMMODITY_MAP: Record<string, string> = {
 const PHONETIC_REPLACEMENTS: Array<[RegExp, string]> = [
   [/\bparle\s+ji\b/g, "parle g"],
   [/\bparle\s+jee\b/g, "parle g"],
+  [/\bparli\s+g\b/g, "parle g"],
+  [/\bparli\s+ji\b/g, "parle g"],
+  [/\bparli\b/g, "parle"],
+  [/\bcrossing\b/g, "crocin"],
+  [/\bkrosin\b/g, "crocin"],
+  [/\bkrosing\b/g, "crocin"],
   [/\bogamentin\b/g, "augmentin"],
   [/\baugamentin\b/g, "augmentin"],
   [/\bajithral\b/g, "azithral"],
@@ -355,7 +371,7 @@ function scoreSku(
 }
 
 const UNIT_PATTERNS: Array<[RegExp, string]> = [
-  [/\b(?:peti|petiyan|petee|box|carton)\b/i, "peti"],
+  [/\b(?:peti|petiyan|petee|box|carton|dibba|dibbe)\b/i, "peti"],
   [/\b(?:patta|patte|strip|strips)\b/i, "strip"],
   [/\b(?:goli|goliyan|goliya|tab|tabs|tablet|tablets|cap|caps|capsule|capsules)\b/i, "tab"],
   [/\b(?:meter|metre|m)\b/i, "m"],
@@ -370,7 +386,7 @@ const UNIT_PATTERNS: Array<[RegExp, string]> = [
 ];
 
 const UNIT_WORDS = new Set([
-  "peti", "petiyan", "petee", "box", "carton",
+  "peti", "petiyan", "petee", "box", "carton", "dibba", "dibbe",
   "patta", "patte", "strip", "strips",
   "goli", "goliyan", "goliya", "tab", "tabs", "tablet", "tablets",
   "cap", "caps", "capsule", "capsules",
@@ -381,6 +397,14 @@ const UNIT_WORDS = new Set([
   "bottle", "bottles", "shishi", "piece", "pcs", "nag",
 ]);
 
+export type RetailIntent = "CREDIT" | "PAYMENT" | "SALE";
+export type ConfidenceTier = "high" | "low";
+
+export interface OfflineVoiceParseResult extends VoiceParseResponse {
+  retail_intent: RetailIntent;
+  confidence_tier: ConfidenceTier;
+}
+
 function extractPaymentAndKhata(
   text: string,
   knownCustomers: string[] = []
@@ -388,10 +412,12 @@ function extractPaymentAndKhata(
   cleaned: string;
   paymentMode: "cash" | "upi" | "udhaar" | null;
   customerName: string | null;
+  retailIntent: RetailIntent;
 } {
   let cleaned = text;
   let paymentMode: "cash" | "upi" | "udhaar" | null = null;
   let customerName: string | null = null;
+  let retailIntent: RetailIntent = "SALE";
 
   const NON_NAME_WORDS = new Set([
     "tel", "chini", "sugar", "atta", "oil", "wire", "mcb", "goli", "tab",
@@ -401,7 +427,7 @@ function extractPaymentAndKhata(
   ]);
 
   const khataMatch = cleaned.match(
-    /\b([A-Za-z]+(?:\s+[A-Za-z]+)?)\s+(?:ke\s+khate\s+mein?|ka\s+khata|ke\s+naam(?:\s+likh\s+do)?|ke\s+account\s+mein?)\b/i
+    /\b([A-Za-z]+(?:\s+[A-Za-z]+)?)\s+(?:ke\s+khate\s+mein?|ka\s+khata|ke\s+naam(?:\s+likh\s*do)?|ke\s+account\s+mein?)\b/i
   );
   if (khataMatch) {
     const rawTokens = khataMatch[1].trim().split(/\s+/);
@@ -417,6 +443,7 @@ function extractPaymentAndKhata(
       ? "Raju Sharma"
       : picked.replace(/\b\w/g, (c) => c.toUpperCase());
     paymentMode = "udhaar";
+    retailIntent = "CREDIT";
     const keptPrefix = rawTokens
       .filter((w) => NON_NAME_WORDS.has(w.toLowerCase()))
       .join(" ");
@@ -428,23 +455,32 @@ function extractPaymentAndKhata(
       cleaned.slice((khataMatch.index ?? 0) + khataMatch[0].length);
   }
 
-  if (!paymentMode && /\b(?:udhaar|udhar|baki|baaki|khata|khatabook)\b/i.test(cleaned)) {
+  if (!paymentMode && /\b(?:jama|diye|diya|payment|paid|chuka)\b/i.test(cleaned)) {
+    retailIntent = "PAYMENT";
+    paymentMode = "cash";
+    cleaned = cleaned.replace(/\b(?:jama|diye|diya|payment|paid|chuka)\b/gi, " ");
+  }
+  if (!paymentMode && /\b(?:udhaar|udhar|baki|baaki|khata|khatabook|likho|likh\s*do)\b/i.test(cleaned)) {
     paymentMode = "udhaar";
-    cleaned = cleaned.replace(/\b(?:udhaar|udhar|baki|baaki|khata|khatabook)\b/gi, " ");
+    retailIntent = "CREDIT";
+    cleaned = cleaned.replace(/\b(?:udhaar|udhar|baki|baaki|khata|khatabook|likho|likh\s*do)\b/gi, " ");
   }
   if (!paymentMode && /\b(?:upi|gpay|google\s*pay|phonepe|paytm|qr\s*code|online)\b/i.test(cleaned)) {
     paymentMode = "upi";
+    retailIntent = "SALE";
     cleaned = cleaned.replace(/\b(?:upi|gpay|google\s*pay|phonepe|paytm|qr\s*code|online)\b/gi, " ");
   }
-  if (!paymentMode && /\b(?:cash|nakad|roka|rokar)\b/i.test(cleaned)) {
+  if (!paymentMode && /\b(?:cash|nakad|roka|rokar|bill|becha)\b/i.test(cleaned)) {
     paymentMode = "cash";
-    cleaned = cleaned.replace(/\b(?:cash|nakad|roka|rokar)\b/gi, " ");
+    retailIntent = "SALE";
+    cleaned = cleaned.replace(/\b(?:cash|nakad|roka|rokar|bill|becha)\b/gi, " ");
   }
 
   return {
     cleaned: cleaned.replace(/\s+/g, " ").trim(),
     paymentMode,
     customerName,
+    retailIntent,
   };
 }
 
@@ -585,6 +621,32 @@ function extractQuantityAndUnit(
 
   if (extractedQty !== null && !hasFraction) qty = extractedQty;
 
+  // Handle "<N> darjan" / "darjan" -> multiply by 12 pcs
+  if (/\b(?:darjan|dozen)\b/i.test(s)) {
+    const preDozen = s.match(/\b(\d+|ek|do|teen|chaar|char|paanch|panch)\s+(?:darjan|dozen)\b/i);
+    if (preDozen) {
+      const mult = resolveNumber(preDozen[1]) ?? 1;
+      qty = mult * 12;
+    } else if (extractedQty === 12) {
+      qty = 12;
+    } else {
+      qty = (extractedQty ?? 1) * 12;
+    }
+    if (!detectedUnit) unit = "pcs";
+    s = s.replace(/\b(?:darjan|dozen)\b/gi, " ");
+  }
+
+  // Handle mid-sentence self-correction: e.g. "10 peti nahi 8 peti" -> 8 peti
+  const corrMatch = s.match(
+    /\b(\d+(?:\.\d+)?|ek|do|teen|chaar|paanch|das)\s*(?:peti|kg|g|strip|tab|pkt|pcs|m)?\s*(?:nahi|not|balki)\s*(\d+(?:\.\d+)?|ek|do|teen|chaar|paanch|das)\b/i
+  );
+  if (corrMatch) {
+    const correctedVal = resolveNumber(corrMatch[2]);
+    if (correctedVal !== null) {
+      qty = correctedVal;
+    }
+  }
+
   const fillerStop = new Set([
     "kaat", "do", "karo", "de", "bhejo", "chahiye", "aur", "and", "ki", "ka", "ke", "of",
     "restock", "inward", "add", "dal", "daal", "daalo", "dalo", "jodo", "jod", "lagao",
@@ -652,7 +714,7 @@ export function parseOfflineTranscript(
     cartSnapshot?: any[];
     allowOutOfStock?: boolean;
   } = {}
-): VoiceParseResponse {
+): OfflineVoiceParseResult {
   const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
   const catalog = options.catalog && options.catalog.length > 0 ? options.catalog : MASTER_SEED_SKUS;
   const rawTranslit = transliterateDevanagariToLatin(transcriptText.trim());
@@ -664,10 +726,12 @@ export function parseOfflineTranscript(
       latency_ms: 1,
       engine_mode: "offline_fallback",
       deltas: [],
+      retail_intent: "SALE",
+      confidence_tier: "low",
     };
   }
 
-  const { cleaned, paymentMode, customerName } = extractPaymentAndKhata(
+  const { cleaned, paymentMode, customerName, retailIntent } = extractPaymentAndKhata(
     rawTranslit,
     options.knownCustomers || []
   );
@@ -696,6 +760,8 @@ export function parseOfflineTranscript(
       customer_name: customerName,
       payment_mode: paymentMode,
       tts_reply_hi: "Pichhla badlaav wapas kar diya gaya hai.",
+      retail_intent: retailIntent,
+      confidence_tier: "high",
     };
   }
 
@@ -725,6 +791,8 @@ export function parseOfflineTranscript(
       customer_name: customerName,
       payment_mode: paymentMode,
       tts_reply_hi: "Aakhri item cart se hata diya gaya hai.",
+      retail_intent: retailIntent,
+      confidence_tier: "high",
     };
   }
 
@@ -878,6 +946,12 @@ export function parseOfflineTranscript(
         saltSubstitute?.prompt_hi ||
         (inventoryErrors.length > 0 ? inventoryErrors.join(" ") : "Kripya item ka naam bolein.");
 
+  const hasHighConfidenceMatch =
+    (deltas.length > 0 && deltas.every((d) => d.confidence >= 0.85)) ||
+    Boolean(clarification) ||
+    Boolean(saltSubstitute) ||
+    (retailIntent === "PAYMENT" && Boolean(customerName));
+
   return {
     normalized_transcript: rawTranslit,
     latency_ms: latencyMs,
@@ -888,6 +962,8 @@ export function parseOfflineTranscript(
     customer_name: customerName,
     payment_mode: paymentMode,
     tts_reply_hi: ttsReply,
+    retail_intent: retailIntent,
+    confidence_tier: hasHighConfidenceMatch ? "high" : "low",
   };
 }
 

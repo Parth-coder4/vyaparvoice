@@ -8,6 +8,7 @@ import {
   type ReceiptPrintData,
 } from "@/lib/escposFormatter";
 import { DEMO_RAJU_SHARMA_RECEIPT, isDemoMode } from "@/lib/demoFixtures";
+import { downloadDataUrl, renderReceiptToDataUrl } from "@/lib/receiptImage";
 
 export type ReceiptTrack = "gst_pakka" | "estimate";
 
@@ -107,6 +108,7 @@ export function ThermalReceiptCard({
     }
   }, [receiptId, initialTrack]);
   const [isPrinting, setIsPrinting] = React.useState(false);
+  const [previewImageUrl, setPreviewImageUrl] = React.useState<string | null>(null);
   const autoPrintedReceiptIdRef = React.useRef<string | null>(null);
 
   const isPakka = track === "gst_pakka";
@@ -327,17 +329,40 @@ export function ThermalReceiptCard({
   const handlePrint = React.useCallback(async () => {
     setIsPrinting(true);
     try {
-      const res = await printViaBluetooth(receiptPrintData, { fallbackToDownload: false });
-      if (res.mode !== "bluetooth") {
-        printReceiptInIframe();
-      }
+      const dataUrl = renderReceiptToDataUrl({
+        receiptId: receiptPrintData.receiptId,
+        storeName: receiptPrintData.storeName,
+        city: receiptPrintData.city,
+        address: receiptPrintData.address,
+        gstin: receiptPrintData.gstin,
+        fssaiNo: receiptPrintData.fssaiNo,
+        drugLicenseNo: receiptPrintData.drugLicenseNo,
+        bisId: receiptPrintData.bisId,
+        phone: receiptPrintData.phone,
+        customerName: receiptPrintData.customerName,
+        customerPhone: receiptPrintData.customerPhone,
+        track: isPakka ? "gst_pakka" : "estimate",
+        items: items.map((item) => ({
+          name: item.name,
+          qty_display: item.qty_display,
+          amount_paise: item.amount_paise,
+          hsn: item.hsn,
+          batch: item.batch,
+          rate_note: item.rate_note,
+        })),
+        subtotalPaise: Math.round((Number(subtotalRs) || 0) * 100),
+        gstPaise: Math.round((Number(gstRs) || 0) * 100),
+        prevDuePaise: Math.round((Number(prevDueRs) || 0) * 100),
+        todayBillPaise: Math.round((Number(todayBillRs) || 0) * 100),
+        totalDuePaise: Math.round((Number(totalDueRs) || 0) * 100),
+        ledgerSeqId: receiptPrintData.ledgerSeqId,
+        eventHash: receiptPrintData.eventHash,
+        createdAt: receiptPrintData.createdAt,
+      });
+      setPreviewImageUrl(dataUrl);
     } catch {
       try {
-        if (typeof document !== "undefined") {
-          printReceiptInIframe();
-        } else {
-          downloadReceiptSlipFallback(receiptPrintData, "txt");
-        }
+        downloadReceiptSlipFallback(receiptPrintData, "txt");
       } catch {
         // Ignore fallback errors
       }
@@ -345,7 +370,7 @@ export function ThermalReceiptCard({
       onBluetoothPrint?.();
       setIsPrinting(false);
     }
-  }, [receiptPrintData, onBluetoothPrint, printReceiptInIframe]);
+  }, [isPakka, items, subtotalRs, gstRs, prevDueRs, todayBillRs, totalDueRs, receiptPrintData, onBluetoothPrint]);
 
   React.useEffect(() => {
     if (!autoPrint) return;
@@ -413,7 +438,7 @@ export function ThermalReceiptCard({
               aria-selected={isPakka}
               onClick={() => setTrack("gst_pakka")}
               className={cn(
-                "min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all duration-base cursor-pointer",
+                "min-h-[44px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all duration-base cursor-pointer",
                 isPakka
                   ? "bg-primary text-white shadow-sm"
                   : "text-neutral-600 hover:text-neutral-900"
@@ -427,7 +452,7 @@ export function ThermalReceiptCard({
               aria-selected={!isPakka}
               onClick={() => setTrack("estimate")}
               className={cn(
-                "min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all duration-base cursor-pointer",
+                "min-h-[44px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all duration-base cursor-pointer",
                 !isPakka
                   ? "bg-primary text-white shadow-sm"
                   : "text-neutral-600 hover:text-neutral-900"
@@ -667,7 +692,7 @@ export function ThermalReceiptCard({
             id="thermal-print-btn"
             disabled={isPrinting}
             onClick={handlePrint}
-            aria-label="Bluetooth Thermal Print"
+            aria-label="View or Download Bill Image"
             className="min-h-[44px] py-2.5 px-3 rounded-xl bg-primary text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm hover:bg-primary/90 active:scale-95 transition-all cursor-pointer"
           >
             <svg
@@ -684,10 +709,66 @@ export function ThermalReceiptCard({
                 d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"
               />
             </svg>
-            <span>{isPrinting ? "Spooling..." : "Bluetooth Thermal Print"}</span>
+            <span>{isPrinting ? "Rendering..." : "View / Download Bill"}</span>
           </button>
         </div>
       </div>
+
+      {/* Bill Image Preview Modal */}
+      {previewImageUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Bill Image Preview"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPreviewImageUrl(null)}
+        >
+          <div
+            className="w-full max-w-sm bg-surface rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-text/10">
+              <h3 className="text-sm font-bold text-text">Bill Preview</h3>
+              <button
+                type="button"
+                onClick={() => setPreviewImageUrl(null)}
+                className="text-xs font-semibold text-text/70 hover:text-text px-2 py-1 rounded cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <div className="overflow-y-auto p-3 bg-slate-100 flex justify-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={previewImageUrl}
+                alt="Bill Receipt"
+                className="w-full h-auto rounded shadow-sm bg-white"
+              />
+            </div>
+            <div className="p-3 border-t border-text/10 flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const name = receiptId
+                    ? `VyaparVoice_${receiptId}.png`
+                    : "VyaparVoice_Bill.png";
+                  downloadDataUrl(previewImageUrl, name);
+                }}
+                className="flex-1 min-h-[44px] rounded-lg bg-primary text-white font-bold text-xs cursor-pointer hover:bg-primary/90"
+              >
+                Download Image
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewImageUrl(null)}
+                className="min-h-[44px] px-4 rounded-lg border border-text/20 text-text font-semibold text-xs cursor-pointer hover:bg-text/5"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Pure SVG Real Thermal Paper Serrated Zig-Zag Cut Edge */}
       <div className="no-print w-full h-4 relative -mb-0.5 overflow-hidden" aria-hidden="true">

@@ -96,6 +96,14 @@ def format_shopkeeper_tts_reply(text: str, max_words: int = MAX_TTS_WORDS) -> st
     return trimmed
 
 
+class GroqQuotaExceededError(Exception):
+    """Raised when Groq Whisper returns HTTP 429 / rate limit."""
+
+    def __init__(self, retry_after: int = 60, message: str = "GROQ_QUOTA_EXCEEDED"):
+        self.retry_after = max(1, int(retry_after))
+        super().__init__(message)
+
+
 class VoiceAiService:
     """
     Voice AI orchestration service. Dispatches across Sarvam Hinglish STT,
@@ -187,8 +195,9 @@ class VoiceAiService:
         catalog: List[SkuItem],
     ) -> Optional[str]:
         """
-        Priority 2: Groq whisper-large-v3-turbo with temperature=0.0,
+        Priority 2: Groq whisper-large-v3 with temperature=0.0,
         omitting `language` and injecting a dynamic Romanized Hinglish prompt.
+        Raises GroqQuotaExceededError on HTTP 429 so the router returns structured 429 JSON.
         """
         api_key = getattr(settings, "GROQ_API_KEY", None)
         if not api_key:
@@ -201,7 +210,7 @@ class VoiceAiService:
                     "file": (audio.filename, audio.audio_bytes, audio.content_type)
                 }
                 data = {
-                    "model": "whisper-large-v3-turbo",
+                    "model": "whisper-large-v3",
                     "prompt": prompt,
                     "temperature": "0.0",
                     "response_format": "json",
@@ -216,8 +225,27 @@ class VoiceAiService:
                 if resp.status_code == 200:
                     text = (resp.json().get("text") or "").strip()
                     return text or None
+                if resp.status_code == 429:
+                    raw_retry = None
+                    resp_headers = getattr(resp, "headers", None)
+                    if resp_headers and hasattr(resp_headers, "get"):
+                        raw_retry = resp_headers.get("retry-after") or resp_headers.get("Retry-After")
+                    try:
+                        retry_after = int(float(raw_retry)) if raw_retry is not None else 60
+                    except (TypeError, ValueError):
+                        retry_after = 60
+                    logger.warning(
+                        "Groq Whisper rate limited (HTTP 429, retry_after=%ss): %s",
+                        retry_after,
+                        resp.text,
+                    )
+                    raise GroqQuotaExceededError(retry_after=retry_after)
                 logger.warning(f"Groq Whisper returned HTTP {resp.status_code}: {resp.text}")
+        except GroqQuotaExceededError:
+            raise
         except Exception as exc:
+            if type(exc).__name__ == "RateLimitError":
+                raise GroqQuotaExceededError(retry_after=60) from exc
             logger.warning(f"Groq Whisper transcription failed: {exc}")
         return None
 

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="130 68 318 268" width="512" height="512" role="img" aria-label="Vyapaar Voice">
+  <defs>
+    <linearGradient id="leftArmDark" x1="15%" y1="10%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#1B1F5C" />
+      <stop offset="55%" stop-color="#0E5A9E" />
+      <stop offset="100%" stop-color="#00A8D6" />
+    </linearGradient>
+    <linearGradient id="innerCyanRibbon" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00B4D8" />
+      <stop offset="60%" stop-color="#00C4E0" />
+      <stop offset="100%" stop-color="#008CC9" />
+    </linearGradient>
+    <linearGradient id="arrowOrange" x1="10%" y1="90%" x2="90%" y2="10%">
+      <stop offset="0%" stop-color="#DE6B14" />
+      <stop offset="55%" stop-color="#F28C18" />
+      <stop offset="100%" stop-color="#FBB01A" />
+    </linearGradient>
+    <linearGradient id="arrowGold" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F2911B" />
+      <stop offset="50%" stop-color="#FBB71C" />
+      <stop offset="100%" stop-color="#FFD02C" />
+    </linearGradient>
+    <linearGradient id="waveGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#00D2E8" />
+      <stop offset="55%" stop-color="#0D7CC4" />
+      <stop offset="100%" stop-color="#312E81" />
+    </linearGradient>
+  </defs>
+  <rect x="130" y="68" width="318" height="268" rx="48" fill="#FFFFFF" />
+  <path d="M 192 132 L 228 132 C 242 132, 250 142, 258 158 L 308 262 C 316 278, 332 280, 344 264 L 334 294 C 318 322, 282 322, 266 292 L 202 158 C 196 146, 193 138, 192 132 Z" fill="url(#leftArmDark)" />
+  <path d="M 242 184 L 288 276 C 299 298, 323 298, 338 278 L 348 258 C 332 276, 310 274, 298 250 L 256 170 Z" fill="url(#innerCyanRibbon)" opacity="0.95" />
+  <path d="M 294 252 C 302 268, 318 268, 328 250 L 374 146 L 344 130 L 415 86 L 389 138 L 334 258 C 322 284, 298 286, 286 266 Z" fill="url(#arrowOrange)" />
+  <path d="M 415 86 L 426 168 L 399 154 L 344 268 C 331 292, 306 294, 292 278 C 308 284, 324 276, 334 258 L 389 138 Z" fill="url(#arrowGold)" />
+  <g fill="url(#waveGrad)">
+    <rect x="150" y="206" width="8" height="22" rx="4" />
+    <rect x="164" y="194" width="8" height="46" rx="4" />
+    <rect x="178" y="182" width="8" height="72" rx="4" />
+    <rect x="192" y="166" width="8" height="106" rx="4" />
+    <rect x="206" y="184" width="8" height="62" rx="4" />
+    <rect x="220" y="172" width="8" height="84" rx="4" />
+    <rect x="234" y="154" width="8" height="96" rx="4" />
+    <rect x="248" y="178" width="8" height="72" rx="4" />
+    <rect x="262" y="202" width="8" height="36" rx="4" />
+  </g>
+</svg>

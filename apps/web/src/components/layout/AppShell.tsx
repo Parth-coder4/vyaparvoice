@@ -5,9 +5,13 @@ import { usePathname, useRouter } from "next/navigation";
 import { useAuthStore } from "@/store/authStore";
 import { usePosStore } from "@/store/posStore";
 import { ShopOnboardingModal } from "@/components/auth/ShopOnboardingModal";
+import { BackendStatusBanner } from "@/components/ui/BackendStatusBanner";
+import { ServiceWorkerRegistrar } from "@/components/layout/ServiceWorkerRegistrar";
+import { NativeAppBridge } from "@/components/layout/NativeAppBridge";
 import { ToastHost } from "@/components/ui/ToastHost";
 import { VyaparEmblem } from "@/components/ui/VyaparEmblem";
 import { apiClient } from "@/lib/apiClient";
+import { pingBackendHealth } from "@/lib/authFetch";
 import {
   clearStoreSessionCaches,
   replaceCachedSkus,
@@ -33,8 +37,10 @@ export function AppShell({ children }: AppShellProps) {
   const [mounted, setMounted] = React.useState(false);
   const [authChecked, setAuthChecked] = React.useState(false);
 
-  const isLoginPage = pathname === "/login";
-  const isCallbackPage = pathname === "/auth/callback";
+  const normalizedPathname =
+    pathname && pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const isLoginPage = normalizedPathname === "/login";
+  const isCallbackPage = normalizedPathname === "/auth/callback";
   const isPublicPage = isLoginPage || isCallbackPage;
 
   // 1. Hydrate auth state & subscribe to Supabase auth state changes
@@ -52,7 +58,7 @@ export function AppShell({ children }: AppShellProps) {
 
     const hydrateSupabaseSession = async () => {
       try {
-        if (pathname !== "/auth/callback") {
+        if (normalizedPathname !== "/auth/callback") {
           // Fast local token check first so unauthenticated users redirect immediately
           // without waiting on a backend /api/v1/auth/me cold-start round-trip.
           const supabaseToken = await getSupabaseAccessToken();
@@ -103,7 +109,7 @@ export function AppShell({ children }: AppShellProps) {
           // Callback page handles initial exchange + sync + redirect cleanly
           if (
             typeof window !== "undefined" &&
-            window.location.pathname === "/auth/callback"
+            window.location.pathname.replace(/\/+$/, "") === "/auth/callback"
           ) {
             return;
           }
@@ -194,6 +200,7 @@ export function AppShell({ children }: AppShellProps) {
     if (!mounted || isPublicPage) return;
     if (!isAuthenticated && !token && !isDemoMode()) return;
 
+    void pingBackendHealth();
     void syncCatalog();
     usePosStore.getState().refreshPendingCount().catch(() => {});
 
@@ -219,6 +226,9 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <>
+      <ServiceWorkerRegistrar />
+      <NativeAppBridge />
+      <BackendStatusBanner />
       {showDemoBanner && (
         <div
           role="status"
@@ -233,7 +243,7 @@ export function AppShell({ children }: AppShellProps) {
           role="status"
           aria-live="polite"
           data-testid="auth-loading-gate"
-          className="min-h-screen bg-background text-text flex flex-col items-center justify-center gap-4 px-4"
+          className="min-h-dvh bg-background text-text flex flex-col items-center justify-center gap-4 px-4 pt-safe pb-safe"
         >
           <VyaparEmblem size={44} />
           <div
@@ -245,7 +255,7 @@ export function AppShell({ children }: AppShellProps) {
           </p>
         </main>
       ) : (
-        <main className="min-h-screen flex flex-col">{children}</main>
+        <main className="min-h-dvh flex flex-col">{children}</main>
       )}
       {showOnboardingModal && <ShopOnboardingModal open />}
       <ToastHost />

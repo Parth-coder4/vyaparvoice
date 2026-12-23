@@ -377,7 +377,7 @@ def _segmented_bill_to_extraction(
         items=items,
         footer=footer,
         column_schema=list(segmented.column_schema or []),
-        has_pack_col=bool(segmented.has_pack_col),
+        has_pack_col=segmented.has_pack_col,
         column_anchors=segmented.column_anchors or None,
     )
 
@@ -470,7 +470,6 @@ class GeminiStrictExtractor:
         gen_config: Dict[str, Any] = {
             "temperature": 0.0,
             "responseMimeType": "application/json",
-            "thinkingConfig": {"thinkingBudget": 0},
         }
         if include_media_resolution:
             gen_config["mediaResolution"] = "MEDIA_RESOLUTION_HIGH"

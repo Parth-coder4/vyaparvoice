@@ -9,6 +9,7 @@ out/
 .turbo/
 .vercel/
 *.tsbuildinfo
+apps/web/next-env.d.ts
 
 # Python / Virtual Environments / Caches
 __pycache__/
@@ -16,22 +17,21 @@ __pycache__/
 *$py.class
 *.so
 .Python
-env/
+/env/
 venv/
 .venv/
-ENV/
+/ENV/
 build/
 develop-eggs/
 dist/
-downloads/
+/downloads/
 eggs/
 .eggs/
-lib/
-lib64/
-!apps/web/src/lib/
-parts/
+/lib/
+/lib64/
+/parts/
 sdist/
-var/
+/var/
 wheels/
 *.egg-info/
 .installed.cfg
@@ -56,20 +56,29 @@ validate.py
 *.db-shm
 *.db-wal
 
-# Graphify build cache & scratch files
-graphify-out/cache/
-graphify-out/.graphify_*
-
 # Environment variables & secrets
 .env
 .env.*
 !.env.example
+!.env.*.example
 *.pem
 *.key
 *.crt
 *.p12
 *.pfx
+*.jks
+*.keystore
 secrets/
+
+# Android / Gradle / Kotlin build artifacts
+.kotlin/
+*.apk
+*.aab
+*.idsig
+*.hprof
+key.properties
+local.properties
+apps/web/android/app/release/
 
 # Temp & backup files
 *.bak
@@ -102,12 +111,16 @@ COPILOT.md
 .github/copilot-instructions.md
 plan_state.json
 docs/STATUS.json
+DEPLOYMENT_PATHWAY.txt
+SUPABASE_DEPLOYMENT_PATHWAY.txt
+MIGRATION_AUDIT.md
+walkthrough.txt
 design-reference/
 graphify-out/
 scratch/
 
 # Logs
-logs
+/logs/
 *.log
 npm-debug.log*
 yarn-debug.log*

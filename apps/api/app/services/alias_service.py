@@ -123,7 +123,6 @@ async def generate_hindi_aliases_batch(
         "generationConfig": {
             "temperature": 0.1,
             "responseMimeType": "application/json",
-            "thinkingConfig": {"thinkingBudget": 0},
         },
     }
     headers = {

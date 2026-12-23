@@ -237,7 +237,7 @@ export default function UdhaarLedgerPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background text-text flex flex-col">
+    <div className="min-h-dvh bg-background text-text flex flex-col">
       <TopStatusBar />
       <ToastHost />
 

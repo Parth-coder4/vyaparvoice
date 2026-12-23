@@ -15,6 +15,8 @@ export interface RecordedAudioResult {
   audio_b64: string;
   mime_type: string;
   duration_ms: number;
+  filename?: string;
+  audio_blob?: Blob;
 }
 
 export interface MobileVoiceRecorderOptions {
@@ -24,6 +26,8 @@ export interface MobileVoiceRecorderOptions {
   maxDurationMs?: number;
   silenceDurationMs?: number;
   minBlobBytes?: number;
+  minDurationMs?: number;
+  audioBitsPerSecond?: number;
 }
 
 export const SUPPORTED_AUDIO_MIME_TYPES = [
@@ -36,6 +40,8 @@ export const SUPPORTED_AUDIO_MIME_TYPES = [
 export const DEFAULT_MAX_RECORDING_MS = 10000;
 export const DEFAULT_SILENCE_DURATION_MS = 1300;
 export const DEFAULT_MIN_BLOB_BYTES = 400;
+export const DEFAULT_MIN_DURATION_MS = 0;
+export const DEFAULT_AUDIO_BITS_PER_SECOND = 128000;
 
 /**
  * Returns the first MediaRecorder-supported audio MIME type in priority order.
@@ -209,6 +215,8 @@ export class MobileVoiceRecorder {
   private readonly maxDurationMs: number;
   private readonly silenceDurationMs: number;
   private readonly minBlobBytes: number;
+  private readonly minDurationMs: number;
+  private readonly audioBitsPerSecond: number;
 
   private audioContext: AudioContext | null = null;
   private rawStream: MediaStream | null = null;
@@ -232,6 +240,9 @@ export class MobileVoiceRecorder {
     this.silenceDurationMs =
       options.silenceDurationMs ?? DEFAULT_SILENCE_DURATION_MS;
     this.minBlobBytes = options.minBlobBytes ?? DEFAULT_MIN_BLOB_BYTES;
+    this.minDurationMs = options.minDurationMs ?? DEFAULT_MIN_DURATION_MS;
+    this.audioBitsPerSecond =
+      options.audioBitsPerSecond ?? DEFAULT_AUDIO_BITS_PER_SECOND;
   }
 
   public isRecording(): boolean {
@@ -351,11 +362,18 @@ export class MobileVoiceRecorder {
     const preferredMime = getSupportedAudioMimeType();
     let recorder: MediaRecorder;
     try {
-      recorder = preferredMime
-        ? new MediaRecorder(recordingStream, { mimeType: preferredMime })
-        : new MediaRecorder(recordingStream);
+      const recorderOptions: MediaRecorderOptions = preferredMime
+        ? { mimeType: preferredMime, audioBitsPerSecond: this.audioBitsPerSecond }
+        : { audioBitsPerSecond: this.audioBitsPerSecond };
+      recorder = new MediaRecorder(recordingStream, recorderOptions);
     } catch {
-      recorder = new MediaRecorder(recordingStream);
+      try {
+        recorder = preferredMime
+          ? new MediaRecorder(recordingStream, { mimeType: preferredMime })
+          : new MediaRecorder(recordingStream);
+      } catch {
+        recorder = new MediaRecorder(recordingStream);
+      }
     }
 
     this.mimeType = recorder.mimeType || preferredMime || "audio/webm";
@@ -397,26 +415,33 @@ export class MobileVoiceRecorder {
       }
 
       const blob = new Blob(recordedChunks, { type: recMime });
-      if (blob.size < this.minBlobBytes) {
+      if (
+        blob.size < this.minBlobBytes ||
+        (this.minDurationMs > 0 && durationMs < this.minDurationMs)
+      ) {
         const err = new Error(
           "Recording too short — please speak clearly or type your command below."
         );
         this.resolveStop?.(null);
         this.resolveStop = null;
-        if (!wasManualStop) {
-          this.options.onError?.(err);
-        } else {
-          this.options.onError?.(err);
-        }
+        this.options.onError?.(err);
         return;
       }
 
       try {
         const audio_b64 = await blobToBase64(blob);
+        const effectiveMime = blob.type || recMime;
+        const filename = effectiveMime.includes("mp4")
+          ? "recording.m4a"
+          : effectiveMime.includes("ogg")
+            ? "recording.ogg"
+            : "recording.webm";
         const result: RecordedAudioResult = {
           audio_b64,
-          mime_type: blob.type || recMime,
+          mime_type: effectiveMime,
           duration_ms: durationMs,
+          filename,
+          audio_blob: blob,
         };
         if (wasManualStop) {
           this.resolveStop?.(result);

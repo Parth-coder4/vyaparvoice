@@ -199,7 +199,7 @@ export function ShopOnboardingModal({
     >
       <div
         className={cn(
-          "w-full max-w-[440px] max-h-[90vh] overflow-y-auto bg-surface text-text rounded-md border border-text/10 shadow-md p-5 flex flex-col gap-4",
+          "w-full max-w-[440px] max-h-[90dvh] overflow-y-auto bg-surface text-text rounded-md border border-text/10 shadow-md p-5 pb-safe flex flex-col gap-4",
           className
         )}
       >

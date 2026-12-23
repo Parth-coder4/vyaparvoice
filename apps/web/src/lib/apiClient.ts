@@ -174,6 +174,19 @@ export async function apiRequest<T>(
     }
     const isNetworkError = NETWORK_ERROR_STATUSES.has(response.status);
 
+    if (body && typeof body.error === "string") {
+      throw new ApiError(
+        body.error,
+        body.message ||
+          (typeof body.retry_after === "number"
+            ? `${body.error} (retry in ${body.retry_after}s)`
+            : body.error),
+        isDegraded,
+        response.status,
+        isNetworkError
+      );
+    }
+
     if (body && body.error && typeof body.error === "object") {
       const envelope = body as ErrorEnvelope;
       throw new ApiError(

@@ -301,7 +301,7 @@ export async function flushPending(options?: FlushOptions): Promise<FlushResult>
  * and polls every 30s while pending items exist. Returns a cleanup function.
  */
 export function initSyncListeners(options?: InitSyncListenersOptions): () => void {
-  const intervalMs = options?.intervalMs ?? 5_000;
+  const intervalMs = options?.intervalMs ?? 30_000;
 
   const handleOnline = () => {
     usePosStore.getState().setOfflineMode(false);

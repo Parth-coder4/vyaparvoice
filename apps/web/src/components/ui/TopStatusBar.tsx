@@ -14,6 +14,7 @@ import {
 } from "@/lib/dexieDb";
 import { flushPending } from "@/lib/syncQueue";
 import { isDemoMode } from "@/lib/demoFixtures";
+import { InstallPwaButton } from "@/components/ui/InstallPwaButton";
 import { cn } from "@/lib/utils";
 
 export interface TopStatusBarProps {
@@ -175,9 +176,8 @@ export function TopStatusBar({
     setIsAccountOpen(false);
     try {
       await signOut();
-      if (typeof window !== "undefined") {
-        window.location.assign("/login");
-      }
+      // AppShell's auth guard reacts to cleared auth state via router.replace("/login")
+      // so static Capacitor exports never trigger a hard reload 404.
     } finally {
       setIsSigningOut(false);
     }
@@ -189,7 +189,7 @@ export function TopStatusBar({
     <header
       role="banner"
       className={cn(
-        "w-full bg-surface border-b border-text/10 px-md py-2.5 relative",
+        "w-full bg-surface border-b border-text/10 px-md py-2.5 pt-safe px-safe relative",
         "flex flex-wrap items-center justify-between gap-3 select-none",
         className
       )}
@@ -252,7 +252,7 @@ export function TopStatusBar({
               aria-label={`Pending offline receipts: ${totalAttentionCount}`}
               aria-expanded={isQueueOpen}
               className={cn(
-                "min-h-[36px] px-2.5 py-1 rounded-full font-mono text-xs font-bold flex items-center gap-1.5 cursor-pointer border transition-colors",
+                "min-h-[44px] px-2.5 py-1 rounded-full font-mono text-xs font-bold flex items-center gap-1.5 cursor-pointer border transition-colors",
                 failedReceipts.length > 0
                   ? "bg-error/15 text-error border-error/30"
                   : "bg-amber-500/15 text-amber-700 border-amber-500/30"
@@ -273,12 +273,14 @@ export function TopStatusBar({
               disabled={isSyncing}
               data-testid="btn-sync-now"
               aria-label="Sync now"
-              className="min-h-[36px] px-2.5 py-1 rounded-md bg-primary text-surface font-mono text-xs font-bold hover:bg-primary/90 disabled:opacity-50 cursor-pointer transition-colors"
+              className="min-h-[44px] px-2.5 py-1 rounded-md bg-primary text-surface font-mono text-xs font-bold hover:bg-primary/90 disabled:opacity-50 cursor-pointer transition-colors"
             >
               {isSyncing ? "Syncing..." : "Sync now"}
             </button>
           </div>
         )}
+
+        <InstallPwaButton />
 
         <StoreModeSwitcher />
 

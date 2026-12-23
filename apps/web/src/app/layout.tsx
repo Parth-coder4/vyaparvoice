@@ -8,16 +8,28 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
+  viewportFit: "cover",
 };
 
 export const metadata: Metadata = {
   title: "VyaparVoice Retail ERP",
   description: "High-reliability tactile voice-first retail ERP for Kirana, Medical, and Electrical merchants.",
   manifest: "/manifest.webmanifest",
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+    apple: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+    ],
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
     title: "VyaparVoice",
+  },
+  formatDetection: {
+    telephone: false,
   },
 };
 
@@ -43,7 +55,7 @@ export default function RootLayout({
       </head>
       <body
         suppressHydrationWarning
-        className="antialiased min-h-screen bg-background text-text font-base selection:bg-accent selection:text-white"
+        className="antialiased min-h-dvh bg-background text-text font-base selection:bg-accent selection:text-white"
       >
         <AppShell>{children}</AppShell>
       </body>

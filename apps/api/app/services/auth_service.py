@@ -1391,3 +1391,94 @@ class AuthService:
             )
 
         return PinVerifyResponse(verified=True, shop_id=shop_id)
+
+    async def change_shop_pin(self, shop_id: str, new_pin: str) -> Dict[str, Any]:
+        """
+        `POST /api/v1/auth/change-pin`
+        Updates `shops.pin_hash` for the authenticated shop using PBKDF2-SHA256.
+        """
+        pin_str = (new_pin or "").strip()
+        if len(pin_str) != 4 or not pin_str.isdigit():
+            raise VyaparAppException(
+                code="INVALID_PIN",
+                message="PIN must be exactly 4 numeric digits.",
+                status_code=400,
+            )
+
+        pin_hash = hash_pin_pbkdf2(pin_str)
+        await self.db.execute(
+            "UPDATE shops SET pin_hash = ? WHERE id = ?",
+            (pin_hash, shop_id),
+        )
+        await self.db.commit()
+        return {"updated": True, "shop_id": shop_id}
+
+    async def login_with_email_pin(self, email: str, pin: str) -> Dict[str, Any]:
+        """
+        `POST /api/v1/auth/pin-login`
+        Authenticates a shop account using its registered `email` and the 4-digit
+        `shop_pin` created during profile onboarding (constant-time PBKDF2 check).
+        Issues an app-signed HS256 session JWT (`SECRET_KEY`) accepted by all API routes.
+        """
+        email_clean = (email or "").strip().lower()
+        pin_str = (pin or "").strip()
+
+        if not email_clean or "@" not in email_clean:
+            raise VyaparAppException(
+                code="INVALID_EMAIL",
+                message="Please enter a valid email address.",
+                status_code=400,
+            )
+        if len(pin_str) != 4 or not pin_str.isdigit():
+            raise VyaparAppException(
+                code="INVALID_PIN",
+                message="PIN must be exactly 4 numeric digits.",
+                status_code=401,
+            )
+
+        async with self.db.execute(
+            """
+            SELECT id, email, full_name, shop_name, store_mode, pin_hash
+            FROM shops
+            WHERE LOWER(email) = ?
+            LIMIT 1
+            """,
+            (email_clean,),
+        ) as cur:
+            row = await cur.fetchone()
+
+        if not row or not row["pin_hash"]:
+            raise VyaparAppException(
+                code="INVALID_CREDENTIALS",
+                message="Invalid email or PIN. Make sure you have set a 4-digit PIN in your shop profile.",
+                status_code=401,
+            )
+
+        if not verify_pin_pbkdf2(pin_str, row["pin_hash"]):
+            raise VyaparAppException(
+                code="INVALID_CREDENTIALS",
+                message="Invalid email or PIN.",
+                status_code=401,
+            )
+
+        shop_id = str(row["id"])
+        now_ts = int(time.time())
+        token_payload = {
+            "sub": shop_id,
+            "store_id": shop_id,
+            "email": row["email"],
+            "token_version": 1,
+            "iat": now_ts,
+            "exp": now_ts + ACCESS_TOKEN_LIFETIME_SECONDS,
+        }
+        access_token = sign_session_token(token_payload)
+
+        return {
+            "access_token": access_token,
+            "token_type": "bearer",
+            "expires_in": ACCESS_TOKEN_LIFETIME_SECONDS,
+            "shop_id": shop_id,
+            "email": row["email"],
+            "shop_name": row["shop_name"] or "",
+            "store_mode": row["store_mode"] or "kirana",
+        }

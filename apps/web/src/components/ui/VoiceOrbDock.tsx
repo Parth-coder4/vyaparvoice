@@ -7,6 +7,10 @@ import {
   detectBrowserAudioCapabilities,
   type AudioCapabilityStatus,
 } from "@/lib/audioRecorder";
+import {
+  ParsedVoiceChips,
+  type ParsedVoiceChipsProps,
+} from "@/components/ui/ParsedVoiceChips";
 
 const HINGLISH_CHIPS: Record<StoreMode, string[]> = {
   kirana: [
@@ -42,6 +46,11 @@ export interface VoiceOrbDockProps {
   onChipClick?: (chip: string) => void;
   onToggleListening?: (listening: boolean) => void;
   onSubmitTranscript?: (text: string) => void;
+  onAiDeepListen?: () => void;
+  isAiDeepListening?: boolean;
+  lastAudioUrl?: string | null;
+  onReplayLastAudio?: () => void;
+  parsedChips?: ParsedVoiceChipsProps | null;
 }
 
 export function VoiceOrbDock({
@@ -57,6 +66,11 @@ export function VoiceOrbDock({
   onChipClick,
   onToggleListening,
   onSubmitTranscript,
+  onAiDeepListen,
+  isAiDeepListening = false,
+  lastAudioUrl = null,
+  onReplayLastAudio,
+  parsedChips = null,
 }: VoiceOrbDockProps) {
   const storeMode = usePosStore((state) => state.activeMode);
   const storeListening = usePosStore((state) => state.isListening);
@@ -154,57 +168,15 @@ export function VoiceOrbDock({
     // CRITICAL layout contract (NFR3): VoiceOrbDock is fixed bottom-16 directly above fixed bottom-0 h-16 nav
     <aside
       aria-label="Voice Input Dock"
+      style={{ bottom: "calc(4rem + env(safe-area-inset-bottom, 0px))" }}
       className={cn(
-        "fixed bottom-16 left-0 right-0 z-30",
+        "fixed bottom-16 left-0 right-0 z-30 px-safe",
         "bg-surface/95 backdrop-blur-md border-t border-text/10 shadow-md",
         "flex flex-col gap-2 p-2 sm:px-4 select-none",
         className
       )}
     >
-      {/* Demo Hinglish Chips Carousel + Engine Status Pill */}
-      <div className="flex items-center gap-2">
-        <div
-          role="group"
-          aria-label="Suggested Hinglish Voice Commands"
-          className="flex flex-1 items-center gap-2 overflow-x-auto no-scrollbar py-1 min-w-0"
-        >
-          <span className="text-xs font-mono font-semibold text-text/60 shrink-0 uppercase tracking-wider pl-1">
-            Demo:
-          </span>
-          {chips.map((chip) => {
-            const isSelected = activeChip === chip;
-            return (
-              <button
-                key={chip}
-                type="button"
-                onClick={() => handleChipClick(chip)}
-                // Minimum 44x44px touch target (NFR3)
-                className={cn(
-                  "min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-full font-base text-xs sm:text-sm font-medium",
-                  "cursor-pointer transition-all duration-base shrink-0 border whitespace-nowrap",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
-                  isSelected
-                    ? "bg-primary text-surface border-primary shadow-sm"
-                    : "bg-surface text-text/80 border-text/15 hover:border-primary hover:text-text hover:bg-text/5"
-                )}
-              >
-                {chip}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Compact Engine Status Pill */}
-        <span
-          data-testid="voice-engine-pill"
-          className={cn(
-            "shrink-0 px-2.5 py-1 rounded-full border text-[11px] font-mono font-semibold whitespace-nowrap",
-            statusPill.className
-          )}
-        >
-          {statusPill.label}
-        </span>
-      </div>
+      {/* Compact Voice Input Bar (Demo chips / AI Deep / Replay / Engine pill removed for clean UX) */}
 
       {/* Voice Orb Trigger & aria-live="polite" Transcript Readout */}
       <div className="flex items-center gap-3">
@@ -388,6 +360,8 @@ export function VoiceOrbDock({
           </button>
         </form>
       </div>
+
+      {/* Duplicate ParsedVoiceChips (Sale/Udhaar/Jama + mini item chip) removed */}
     </aside>
   );
 }

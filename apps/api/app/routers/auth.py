@@ -120,6 +120,45 @@ async def verify_shop_pin(
 
 
 @router.post(
+    "/api/v1/auth/change-pin",
+    summary="Update the authenticated shop's 4-digit login/counter PIN",
+)
+async def change_shop_pin(
+    request: Request,
+    current_shop: CurrentShop = Depends(get_authenticated_shop),
+    db: Any = Depends(get_db),
+) -> dict:
+    """
+    Authenticated endpoint accepting `{ "new_pin": "1234" }` (or `{ "pin": "1234" }`).
+    Hashes with PBKDF2-SHA256 and updates `shops.pin_hash`.
+    """
+    body = await request.json()
+    new_pin = str(body.get("new_pin") or body.get("pin") or "").strip()
+    service = AuthService(db)
+    return await service.change_shop_pin(current_shop.id, new_pin)
+
+
+@router.post(
+    "/api/v1/auth/pin-login",
+    summary="Login using registered shop email and 4-digit profile PIN",
+)
+async def pin_login(
+    request: Request,
+    db: Any = Depends(get_db),
+) -> dict:
+    """
+    Unauthenticated login endpoint accepting `{ "email": "...", "pin": "1234" }`.
+    Verifies the 4-digit PIN against `shops.pin_hash` (PBKDF2) and returns a
+    signed HS256 bearer token accepted by all authenticated endpoints.
+    """
+    body = await request.json()
+    email = str(body.get("email") or "").strip()
+    pin = str(body.get("pin") or "").strip()
+    service = AuthService(db)
+    return await service.login_with_email_pin(email, pin)
+
+
+@router.post(
     "/api/v1/auth/otp/send",
     response_model=OtpSendResponse,
     summary="E1: Request WhatsApp or SMS OTP challenge",

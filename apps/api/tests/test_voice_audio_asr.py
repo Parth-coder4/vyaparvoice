@@ -143,7 +143,7 @@ async def test_transcribe_audio_strips_data_uri_and_normalizes_language(monkeypa
     assert content_type == "audio/ogg"
     assert audio_bytes == base64.b64decode(SAMPLE_AUDIO_B64)
     assert "language" not in call["data"]
-    assert call["data"]["model"] == "whisper-large-v3-turbo"
+    assert call["data"]["model"] == "whisper-large-v3"
     assert res.engine_mode == "groq_hinglish"
     assert res.deltas[0].sku_id == "SKU-KIR-002"
 
@@ -296,3 +296,33 @@ def test_devanagari_whisper_electrical_brands_and_phonetic_variants():
     assert matcher.normalize_phonetic("haivels") == matcher.normalize_phonetic("havells")
     assert matcher.normalize_phonetic("kailpol") == matcher.normalize_phonetic("calpol")
     assert matcher.normalize_phonetic("ogmentin") == matcher.normalize_phonetic("augmentin")
+
+
+@pytest.mark.asyncio
+async def test_api_voice_parse_returns_429_on_groq_quota_exceeded(monkeypatch):
+    _DummyAsyncClient.recorded_calls = []
+    _DummyAsyncClient.next_exc = None
+    _DummyAsyncClient.next_response = SimpleNamespace(
+        status_code=429,
+        headers={"Retry-After": "12"},
+        json=lambda: {"error": {"message": "Rate limit reached"}},
+        text="Rate limit reached",
+    )
+    monkeypatch.setattr(config.settings, "GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setattr("apps.api.app.services.voice_ai_service.httpx.AsyncClient", _DummyAsyncClient)
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/voice/parse",
+            json={
+                "mode": "kirana",
+                "audio_b64": SAMPLE_AUDIO_B64,
+                "audio_mime": "audio/webm",
+                "language": "hi-IN",
+            },
+        )
+
+    assert resp.status_code == 429
+    assert resp.json() == {"error": "GROQ_QUOTA_EXCEEDED", "retry_after": 12}
+    assert resp.headers.get("retry-after") == "12"

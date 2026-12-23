@@ -10,6 +10,7 @@ import {
   isSupabaseConfigured,
   signInWithGoogleWeb,
 } from "@/lib/supabaseClient";
+import { resolveApiUrl } from "@/lib/authFetch";
 
 function GoogleGlyph() {
   return (
@@ -50,12 +51,74 @@ export default function LoginPage() {
   const addToast = usePosStore((state) => state.addToast);
 
   const [isGoogleLoading, setIsGoogleLoading] = React.useState(false);
+  const [isPinLoading, setIsPinLoading] = React.useState(false);
+  const [email, setEmail] = React.useState("");
+  const [pin, setPin] = React.useState("");
   const [localError, setLocalError] = React.useState<string | null>(null);
 
   const supabaseConfigured = isSupabaseConfigured();
   const showDemoOption =
     process.env.NEXT_PUBLIC_DEMO_MODE === "true" || !supabaseConfigured;
   const activeError = localError || storeError;
+
+  const handlePinLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    clearError();
+    const cleanedEmail = email.trim();
+    const cleanedPin = pin.trim();
+    if (!cleanedEmail || !cleanedEmail.includes("@")) {
+      setLocalError("Please enter your registered email address.");
+      return;
+    }
+    if (!/^\d{4}$/.test(cleanedPin)) {
+      setLocalError("Please enter your 4-digit shop PIN.");
+      return;
+    }
+    setIsPinLoading(true);
+    try {
+      const resp = await fetch(resolveApiUrl("/api/v1/auth/pin-login"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleanedEmail, pin: cleanedPin }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data?.access_token) {
+        const msg =
+          data?.error?.message ||
+          data?.detail ||
+          "Invalid email or 4-digit PIN.";
+        throw new Error(msg);
+      }
+      if (typeof window !== "undefined" && window.localStorage) {
+        window.localStorage.setItem("vyaparvoice_token", data.access_token);
+      }
+      useAuthStore.setState({
+        token: data.access_token,
+        storeId: data.shop_id || data.store_id || "",
+        shopName: data.shop_name || "",
+        city: data.city || "",
+        isAuthenticated: true,
+        authProvider: "legacy",
+        isAuthLoading: false,
+        error: null,
+      });
+      addToast({
+        type: "info",
+        title: "Signed in",
+        message: `Welcome back${data.shop_name ? `, ${data.shop_name}` : ""}!`,
+      });
+      router.push("/");
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Unable to sign in with email and PIN.";
+      setLocalError(message);
+    } finally {
+      setIsPinLoading(false);
+    }
+  };
 
   const handleGoogleSignIn = async () => {
     setLocalError(null);
@@ -86,7 +149,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background text-text flex flex-col items-center justify-center px-4 py-8">
+    <div className="min-h-dvh bg-background text-text flex flex-col items-center justify-center px-4 py-8 pt-safe pb-safe">
       <ToastHost />
 
       <main className="w-full max-w-[420px] flex flex-col gap-5">
@@ -114,13 +177,64 @@ export default function LoginPage() {
 
           {/* Primary Action */}
           <div className="w-full flex flex-col gap-3">
+            {/* Email + 4-Digit Profile PIN Login Form */}
+            <form onSubmit={handlePinLoginSubmit} className="w-full flex flex-col gap-2.5 text-left">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="login-email" className="text-xs font-medium text-text/80">
+                  Registered Email
+                </label>
+                <input
+                  id="login-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="shop@example.com"
+                  className="w-full min-h-[44px] px-3 rounded-md bg-background border border-text/15 text-sm text-text focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="login-pin" className="text-xs font-medium text-text/80">
+                  4-Digit Shop PIN
+                </label>
+                <input
+                  id="login-pin"
+                  type="password"
+                  inputMode="numeric"
+                  pattern="[0-9]{4}"
+                  maxLength={4}
+                  autoComplete="one-time-code"
+                  required
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                  placeholder="••••"
+                  className="w-full min-h-[44px] px-3 rounded-md bg-background border border-text/15 text-sm tracking-[0.4em] font-mono text-text focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isPinLoading}
+                data-testid="btn-pin-signin"
+                className="w-full min-h-[46px] mt-1 px-4 py-2.5 rounded-md bg-primary text-surface font-base font-semibold text-sm shadow-sm hover:opacity-95 active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed transition-all"
+              >
+                {isPinLoading ? "Verifying PIN..." : "Sign in with Email & PIN"}
+              </button>
+            </form>
+
+            <div className="w-full flex items-center gap-2 my-0.5">
+              <div className="h-px flex-1 bg-text/10" />
+              <span className="text-[11px] font-mono text-text/50 uppercase">or</span>
+              <div className="h-px flex-1 bg-text/10" />
+            </div>
+
             <button
               type="button"
               onClick={handleGoogleSignIn}
               disabled={isGoogleLoading}
               data-testid="btn-google-signin"
               aria-label="Continue with Google"
-              className="w-full min-h-[48px] px-5 py-3 rounded-md bg-primary text-surface font-base font-semibold text-base shadow-md inline-flex items-center justify-center gap-3 cursor-pointer transition-all duration-base hover:opacity-95 active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-primary"
+              className="w-full min-h-[48px] px-5 py-3 rounded-md bg-background border border-text/15 text-text font-base font-semibold text-base shadow-sm inline-flex items-center justify-center gap-3 cursor-pointer transition-all duration-base hover:bg-text/5 active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-primary"
             >
               {isGoogleLoading ? (
                 <svg

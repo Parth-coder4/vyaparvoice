@@ -1,7 +1,18 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { Capacitor } from "@capacitor/core";
+
+export const NATIVE_OAUTH_REDIRECT_URL = "com.vyaparvoice.app://auth/callback";
 
 let cachedClient: SupabaseClient | null = null;
 let cachedKey: string | null = null;
+
+function isNativePlatform(): boolean {
+  try {
+    return typeof window !== "undefined" && Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
 
 function readSupabaseEnv(): { url: string; anonKey: string } {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
@@ -66,8 +77,10 @@ export function getSupabaseClient(): SupabaseClient | null {
 }
 
 /**
- * Initiates Google OAuth sign-in via Supabase Auth for the web app.
- * Redirects back to `${window.location.origin}/auth/callback`.
+ * Initiates Google OAuth sign-in via Supabase Auth.
+ * - On web (`!Capacitor.isNativePlatform()`): standard browser redirect to `${window.location.origin}/auth/callback`.
+ * - On Capacitor native: uses `skipBrowserRedirect: true` with `com.vyaparvoice.app://auth/callback`
+ *   and opens the OAuth URL in the system browser (`@capacitor/browser`).
  */
 export async function signInWithGoogleWeb(): Promise<void> {
   const client = getSupabaseClient();
@@ -75,6 +88,25 @@ export async function signInWithGoogleWeb(): Promise<void> {
     throw new Error(
       "Supabase is not configured. Please set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY."
     );
+  }
+
+  if (isNativePlatform()) {
+    const { data, error } = await client.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: NATIVE_OAUTH_REDIRECT_URL,
+        skipBrowserRedirect: true,
+      },
+    });
+    if (error) {
+      throw error;
+    }
+    if (!data?.url) {
+      throw new Error("Could not generate Google sign-in URL.");
+    }
+    const { Browser } = await import("@capacitor/browser");
+    await Browser.open({ url: data.url });
+    return;
   }
 
   const redirectTo =
@@ -90,6 +122,103 @@ export async function signInWithGoogleWeb(): Promise<void> {
   if (error) {
     throw error;
   }
+}
+
+/**
+ * Signs in an existing user with email and password via Supabase Auth.
+ */
+export async function signInWithEmailPassword(
+  email: string,
+  password: string
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) {
+    throw new Error(
+      "Supabase is not configured. Please set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY."
+    );
+  }
+  const { error } = await client.auth.signInWithPassword({
+    email: email.trim(),
+    password,
+  });
+  if (error) {
+    throw error;
+  }
+}
+
+/**
+ * Creates a new user account with email and password via Supabase Auth.
+ * Returns whether email confirmation is required before a session is active.
+ */
+export async function signUpWithEmailPassword(
+  email: string,
+  password: string
+): Promise<{ needsEmailConfirmation: boolean }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    throw new Error(
+      "Supabase is not configured. Please set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY."
+    );
+  }
+  const { data, error } = await client.auth.signUp({
+    email: email.trim(),
+    password,
+  });
+  if (error) {
+    throw error;
+  }
+  return { needsEmailConfirmation: !data.session };
+}
+
+/**
+ * Handles Capacitor deep-link callback URLs (`com.vyaparvoice.app://auth/callback`).
+ * Closes the in-app browser and exchanges PKCE `?code=` or implicit hash tokens.
+ */
+export async function handleNativeOAuthCallback(url: string): Promise<boolean> {
+  if (!url || !url.startsWith(NATIVE_OAUTH_REDIRECT_URL)) {
+    return false;
+  }
+
+  try {
+    const { Browser } = await import("@capacitor/browser");
+    await Browser.close();
+  } catch {
+    // Browser may already be closed
+  }
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return false;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+
+  const code = parsed.searchParams.get("code");
+  if (code) {
+    const { error } = await client.auth.exchangeCodeForSession(code);
+    return !error;
+  }
+
+  const rawHash = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : parsed.hash;
+  if (rawHash) {
+    const hashParams = new URLSearchParams(rawHash);
+    const access_token = hashParams.get("access_token");
+    const refresh_token = hashParams.get("refresh_token");
+    if (access_token && refresh_token) {
+      const { error } = await client.auth.setSession({
+        access_token,
+        refresh_token,
+      });
+      return !error;
+    }
+  }
+
+  return false;
 }
 
 /**

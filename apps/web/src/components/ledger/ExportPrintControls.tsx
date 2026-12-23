@@ -61,26 +61,41 @@ export function ExportPrintControls({
     return () => clearTimeout(timer);
   }, [feedback]);
 
-  // 1. Bluetooth Thermal Print Action
+  // 1. Direct Print / Save PDF Action (uses native Android PrintManager when available)
   const handleThermalPrint = async () => {
     setIsPrinting(true);
-    setFeedback({ type: "info", message: "Connecting to 58mm thermal printer..." });
-
     try {
-      const res = await printViaBluetooth(receiptData, { fallbackToDownload: true });
-      if (res.success) {
+      const androidPrint =
+        typeof window !== "undefined"
+          ? (window as unknown as { AndroidPrint?: { printPage?: (name: string) => void } })
+              .AndroidPrint
+          : undefined;
+      if (androidPrint && typeof androidPrint.printPage === "function") {
+        androidPrint.printPage(
+          receiptData.receiptId ? `VyaparVoice_${receiptData.receiptId}` : "VyaparVoice_Bill"
+        );
         setFeedback({
           type: "success",
-          message: res.mode === "bluetooth"
-            ? "Receipt sent to Bluetooth thermal printer!"
-            : "Bluetooth unavailable. 32-col thermal slip downloaded.",
+          message: "Opening Android Print / Save as PDF...",
         });
-        onPrintSuccess?.(res.message);
+        onPrintSuccess?.("Android print dialog opened");
+      } else if (typeof window !== "undefined" && typeof window.print === "function") {
+        window.print();
+        setFeedback({
+          type: "success",
+          message: "Opening bill preview / Save as PDF...",
+        });
+        onPrintSuccess?.("Bill print dialog opened");
       } else {
-        setFeedback({ type: "error", message: res.message });
+        const { filename } = downloadReceiptSlipFallback(receiptData, "txt");
+        setFeedback({
+          type: "success",
+          message: `Receipt slip downloaded (${filename})`,
+        });
+        onPrintSuccess?.(`Downloaded ${filename}`);
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Print dispatch failed";
+      const msg = err instanceof Error ? err.message : "Unable to open bill preview";
       setFeedback({ type: "error", message: msg });
     } finally {
       setIsPrinting(false);
@@ -208,7 +223,7 @@ export function ExportPrintControls({
       {/* Section 1: Thermal Hardware & Slip Actions */}
       <div className="space-y-2">
         <div className="text-[11px] font-mono font-bold text-text/60 uppercase tracking-wider">
-          Thermal Printing (58mm ESC/POS)
+          Bill Print / Download
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {/* Primary Action: Bluetooth Print */}
@@ -220,7 +235,7 @@ export function ExportPrintControls({
             onClick={handleThermalPrint}
             data-testid="btn-bluetooth-print"
             className="w-full font-bold shadow-md cursor-pointer"
-            aria-label="Print to Bluetooth Thermal Printer"
+            aria-label="Print or Save Bill as PDF"
           >
             <svg
               className="w-4 h-4 mr-1.5"
@@ -236,7 +251,7 @@ export function ExportPrintControls({
                 d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"
               />
             </svg>
-            <span>{isPrinting ? "Spooling..." : "Bluetooth Thermal Print"}</span>
+            <span>{isPrinting ? "Opening..." : "Print / Save PDF"}</span>
           </Button>
 
           {/* Secondary Action: Download Plain Text Slip */}

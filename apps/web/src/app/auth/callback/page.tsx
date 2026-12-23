@@ -126,7 +126,7 @@ function AuthCallbackInner() {
   }, [router, searchParams]);
 
   return (
-    <div className="min-h-screen bg-background text-text flex items-center justify-center px-4 py-8">
+    <div className="min-h-dvh bg-background text-text flex items-center justify-center px-4 py-8 pt-safe pb-safe">
       <div className="w-full max-w-[420px] bg-surface rounded-md border border-text/10 shadow-md p-6 flex flex-col items-center text-center gap-5">
         <div className="flex flex-col items-center gap-2">
           <VyaparEmblem size={48} />
@@ -200,7 +200,7 @@ function AuthCallbackInner() {
 
 function AuthCallbackFallback() {
   return (
-    <div className="min-h-screen bg-background text-text flex items-center justify-center px-4 py-8">
+    <div className="min-h-dvh bg-background text-text flex items-center justify-center px-4 py-8 pt-safe pb-safe">
       <div
         role="status"
         aria-live="polite"

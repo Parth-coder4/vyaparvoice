@@ -23,6 +23,8 @@ import {
 } from "@/lib/billImageOptimizer";
 import { cn } from "@/lib/utils";
 import { isDemoMode } from "@/lib/demoFixtures";
+import { isCapacitorNative } from "@/lib/authFetch";
+import { captureBillPhotoNative } from "@/lib/nativeCamera";
 
 export type ScannerStoreMode = "kirana" | "medical" | "electrical";
 
@@ -295,6 +297,21 @@ export function BlockScannerOverlay({
     await processImageSource(file);
   };
 
+  const handleOpenGalleryOrNativeCamera = async () => {
+    if (isCapacitorNative()) {
+      try {
+        const dataUrl = await captureBillPhotoNative();
+        if (dataUrl) {
+          await processImageSource(dataUrl);
+        }
+        return;
+      } catch {
+        // User cancelled or camera permission denied — fallback to file picker
+      }
+    }
+    fileInputRef.current?.click();
+  };
+
   const handleRotateSinglePreview = async () => {
     if (!singlePreview || isProcessingImage || isScanning) return;
     setIsProcessingImage(true);
@@ -487,6 +504,7 @@ export function BlockScannerOverlay({
           ref={fileInputRef}
           type="file"
           accept="image/*"
+          capture="environment"
           onChange={handleFileChange}
           className="hidden"
           aria-label="Upload bill image from gallery"
@@ -740,7 +758,7 @@ export function BlockScannerOverlay({
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => void handleOpenGalleryOrNativeCamera()}
                     disabled={busy}
                     className={cn(
                       "min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-semibold active:scale-95 transition-transform",
@@ -798,7 +816,7 @@ export function BlockScannerOverlay({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => void handleOpenGalleryOrNativeCamera()}
                     disabled={busy}
                     className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md border border-outline-variant bg-surface-container-low px-3 py-2 text-xs font-semibold text-on-surface hover:bg-surface-container active:scale-95 transition-transform"
                   >
