@@ -1462,12 +1462,22 @@ class AuthService:
             )
 
         shop_id = str(row["id"])
+        token_ver = 1
+        async with self.db.execute(
+            "SELECT token_version FROM stores WHERE id = ? LIMIT 1",
+            (shop_id,),
+        ) as store_cur:
+            store_row = await store_cur.fetchone()
+            if store_row and store_row["token_version"] is not None:
+                token_ver = int(store_row["token_version"])
+
         now_ts = int(time.time())
         token_payload = {
             "sub": shop_id,
             "store_id": shop_id,
             "email": row["email"],
-            "token_version": 1,
+            "token_version": token_ver,
+            "jti": str(uuid.uuid4()),
             "iat": now_ts,
             "exp": now_ts + ACCESS_TOKEN_LIFETIME_SECONDS,
         }
