@@ -10,6 +10,7 @@ import { ServiceWorkerRegistrar } from "@/components/layout/ServiceWorkerRegistr
 import { NativeAppBridge } from "@/components/layout/NativeAppBridge";
 import { ToastHost } from "@/components/ui/ToastHost";
 import { VyaparEmblem } from "@/components/ui/VyaparEmblem";
+import { LandingHome } from "@/components/home/LandingHome";
 import { apiClient } from "@/lib/apiClient";
 import { pingBackendHealth } from "@/lib/authFetch";
 import {
@@ -39,9 +40,11 @@ export function AppShell({ children }: AppShellProps) {
 
   const normalizedPathname =
     pathname && pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const isRootPage = normalizedPathname === "/";
+  const isHomePage = normalizedPathname === "/home";
   const isLoginPage = normalizedPathname === "/login";
   const isCallbackPage = normalizedPathname === "/auth/callback";
-  const isPublicPage = isLoginPage || isCallbackPage;
+  const isPublicPage = isHomePage || isLoginPage || isCallbackPage;
 
   // 1. Hydrate auth state & subscribe to Supabase auth state changes
   React.useEffect(() => {
@@ -154,7 +157,7 @@ export function AppShell({ children }: AppShellProps) {
 
     const isAuthed = isAuthenticated || Boolean(token);
 
-    if (!isAuthed && !isLoginPage) {
+    if (!isAuthed && !isPublicPage && !isRootPage) {
       router.replace("/login");
     } else if (isAuthed && isLoginPage) {
       router.replace("/");
@@ -164,6 +167,8 @@ export function AppShell({ children }: AppShellProps) {
     isAuthenticated,
     isCallbackPage,
     isLoginPage,
+    isPublicPage,
+    isRootPage,
     mounted,
     router,
     token,
@@ -214,9 +219,13 @@ export function AppShell({ children }: AppShellProps) {
   }, [isAuthenticated, isPublicPage, mounted, syncCatalog, token]);
 
   const isAuthed = isAuthenticated || Boolean(token);
+  const showLandingOnRoot = isRootPage && !isDemoMode() && !isAuthed;
   const blockProtectedRender =
-    !isPublicPage && !isDemoMode() && (!mounted || !authChecked || !isAuthed);
-  const showDemoBanner = mounted && (isDemoMode() || authProvider === "demo");
+    !isPublicPage &&
+    !showLandingOnRoot &&
+    !isDemoMode() &&
+    (!mounted || !authChecked || !isAuthed);
+  const showDemoBanner = mounted && !showLandingOnRoot && (isDemoMode() || authProvider === "demo");
   const showOnboardingModal =
     mounted &&
     !isPublicPage &&
@@ -238,7 +247,9 @@ export function AppShell({ children }: AppShellProps) {
           DEMO MODE ACTIVE — Sample Fixtures Loaded
         </div>
       )}
-      {blockProtectedRender ? (
+      {showLandingOnRoot ? (
+        <LandingHome />
+      ) : blockProtectedRender ? (
         <main
           role="status"
           aria-live="polite"

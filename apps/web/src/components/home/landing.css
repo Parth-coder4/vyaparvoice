@@ -1,0 +1,259 @@
+/* Vyapaar Voice Landing Page Motion & Layout Utilities */
+/* Uses only token colors and GPU-composited transform/opacity/stroke-dashoffset */
+
+.vv-landing {
+  background-color: var(--color-background);
+  color: var(--color-text);
+}
+
+/* Soft ambient dot grid background using primary token at low opacity */
+.vv-grid-bg {
+  background-image: radial-gradient(rgba(26, 20, 107, 0.08) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* Hero gentle phone float */
+@keyframes vvFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0);
+  }
+}
+
+.vv-phone-float {
+  animation: vvFloat 5s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Pulsing mic orb ring */
+@keyframes vvOrbPulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.48;
+  }
+  70% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.vv-orb-pulse {
+  animation: vvOrbPulse 2.2s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Waveform bars */
+@keyframes vvWaveBar {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.vv-wave-bar {
+  transform-origin: center;
+  animation: vvWaveBar 1.1s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Animated curved SVG callout arrows */
+@keyframes vvArrowDraw {
+  0% {
+    stroke-dashoffset: 180;
+    opacity: 0.15;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.vv-arrow-path {
+  stroke-dasharray: 180;
+  stroke-dashoffset: 0;
+  animation: vvArrowDraw 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Screen cross-transition inside phone frame */
+@keyframes vvScreenEnter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.vv-screen-enter {
+  animation: vvScreenEnter 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+/* Callout pill subtle bounce */
+@keyframes vvCalloutPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.vv-callout-pop {
+  animation: vvCalloutPop 0.4s ease-out 0.18s both;
+  will-change: transform, opacity;
+}
+
+/* Scroll reveal sections (visible by default for no-JS; enhanced transition) */
+.vv-reveal {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.55s ease-out;
+}
+
+/* Subtle scanning line inside OCR mockup */
+@keyframes vvScanLine {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.7;
+  }
+  50% {
+    transform: translate3d(0, 58px, 0);
+    opacity: 1;
+  }
+}
+
+.vv-scan-line {
+  animation: vvScanLine 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Focus visible */
+.vv-focus:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Splash transition animations (GPU transform & opacity only) */
+@keyframes vvSplashIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes vvSplashOut {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes vvSplashLogo {
+  0% {
+    opacity: 0;
+    transform: scale(0.62) translate3d(0, 14px, 0);
+  }
+  58% {
+    opacity: 1;
+    transform: scale(1.06) translate3d(0, -3px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vvSplashRing {
+  0% {
+    transform: scale(0.86);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+@keyframes vvSplashWordmark {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.vv-splash-overlay {
+  animation: vvSplashIn 0.22s ease-out both;
+}
+
+.vv-splash-exit {
+  animation: vvSplashOut 0.28s ease-in forwards;
+}
+
+.vv-splash-logo {
+  animation: vvSplashLogo 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.vv-splash-ring {
+  animation: vvSplashRing 1.35s ease-out 0.15s infinite;
+  will-change: transform, opacity;
+}
+
+.vv-splash-ring-delayed {
+  animation: vvSplashRing 1.35s ease-out 0.55s infinite;
+  will-change: transform, opacity;
+}
+
+.vv-splash-wordmark {
+  animation: vvSplashWordmark 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.28s both;
+  will-change: transform, opacity;
+}
+
+.vv-splash-wave {
+  animation: vvSplashWordmark 0.45s ease-out 0.42s both;
+  will-change: transform, opacity;
+}
+
+/* Respect user reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .vv-phone-float,
+  .vv-orb-pulse,
+  .vv-wave-bar,
+  .vv-arrow-path,
+  .vv-screen-enter,
+  .vv-callout-pop,
+  .vv-scan-line,
+  .vv-splash-overlay,
+  .vv-splash-exit,
+  .vv-splash-logo,
+  .vv-splash-ring,
+  .vv-splash-ring-delayed,
+  .vv-splash-wordmark,
+  .vv-splash-wave {
+    animation: none !important;
+    transform: none !important;
+  }
+}

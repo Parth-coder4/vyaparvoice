@@ -11,6 +11,41 @@ import {
   ParsedVoiceChips,
   type ParsedVoiceChipsProps,
 } from "@/components/ui/ParsedVoiceChips";
+import { dexieDb, type SkuItem } from "@/lib/dexieDb";
+import { MASTER_SEED_SKUS } from "@/lib/fuzzyCatalog";
+import { isDemoMode } from "@/lib/demoFixtures";
+
+const MAX_SUGGESTIONS = 5;
+const QTY_PREFIX_RE = /^(.*?(?:,\s*|\band\s+|\baur\s+|\b\d+(?:\.\d+)?\s*(?:kg|g|gm|gms|l|ltr|ml|pkt|pkts|peti|strip|strips|tab|tabs|coil|coils|m|mtr|pcs|pc|nos)?\s+))?([a-zA-Z\u0900-\u097F][a-zA-Z0-9\u0900-\u097F\s.-]*)$/;
+
+function splitAutocompleteQuery(input: string): { prefix: string; query: string } {
+  const trimmedStart = input.trimStart();
+  if (!trimmedStart || trimmedStart.endsWith(" ")) {
+    return { prefix: "", query: trimmedStart.trim() };
+  }
+  const match = trimmedStart.match(QTY_PREFIX_RE);
+  if (!match) {
+    return { prefix: "", query: trimmedStart.trim() };
+  }
+  const leading = match[1] || "";
+  const tail = (match[2] || "").trim();
+  return { prefix: leading, query: tail };
+}
+
+function rankSkuMatch(sku: SkuItem, q: string): number {
+  const name = (sku.name || "").toLowerCase();
+  if (name.startsWith(q)) return 0;
+  const words = name.split(/[\s\-()/,]+/);
+  if (words.some((w) => w.startsWith(q))) return 1;
+  if (name.includes(q)) return 2;
+  return 99;
+}
+
+function formatSuggestionPrice(sku: SkuItem): string {
+  const paise = Number(sku.mrp_paise || 0);
+  if (paise <= 0) return "";
+  return `₹${(paise / 100).toFixed(paise % 100 === 0 ? 0 : 2)}`;
+}
 
 const HINGLISH_CHIPS: Record<StoreMode, string[]> = {
   kirana: [
@@ -51,6 +86,7 @@ export interface VoiceOrbDockProps {
   lastAudioUrl?: string | null;
   onReplayLastAudio?: () => void;
   parsedChips?: ParsedVoiceChipsProps | null;
+  catalog?: SkuItem[];
 }
 
 export function VoiceOrbDock({
@@ -71,6 +107,7 @@ export function VoiceOrbDock({
   lastAudioUrl = null,
   onReplayLastAudio,
   parsedChips = null,
+  catalog: propCatalog,
 }: VoiceOrbDockProps) {
   const storeMode = usePosStore((state) => state.activeMode);
   const storeListening = usePosStore((state) => state.isListening);
@@ -88,6 +125,101 @@ export function VoiceOrbDock({
   const [typedText, setTypedText] = React.useState(transcript);
   const [detectedAudioStatus, setDetectedAudioStatus] =
     React.useState<AudioCapabilityStatus>("ready");
+  const [inventorySkus, setInventorySkus] = React.useState<SkuItem[]>(
+    () => propCatalog ?? (isDemoMode() ? (MASTER_SEED_SKUS as unknown as SkuItem[]) : [])
+  );
+  const [isInputFocused, setIsInputFocused] = React.useState(false);
+  const [highlightedIdx, setHighlightedIdx] = React.useState(-1);
+
+  React.useEffect(() => {
+    if (propCatalog) {
+      setInventorySkus(propCatalog);
+      return;
+    }
+    let active = true;
+    async function loadSkusFromInventory() {
+      try {
+        const cached = await dexieDb.skus.toArray();
+        if (active && Array.isArray(cached) && cached.length > 0) {
+          setInventorySkus(cached);
+          return;
+        }
+      } catch {
+        // Dexie unavailable in SSR/tests
+      }
+      if (active && isDemoMode()) {
+        setInventorySkus(MASTER_SEED_SKUS as unknown as SkuItem[]);
+      }
+    }
+    void loadSkusFromInventory();
+    return () => {
+      active = false;
+    };
+  }, [propCatalog, activeMode, isInputFocused]);
+
+  const { prefix: queryPrefix, query: activeQuery } = React.useMemo(
+    () => splitAutocompleteQuery(typedText),
+    [typedText]
+  );
+
+  const suggestions = React.useMemo(() => {
+    const q = activeQuery.trim().toLowerCase();
+    if (!isInputFocused || isListening || q.length < 2 || inventorySkus.length === 0) {
+      return [];
+    }
+    const scored: Array<{ sku: SkuItem; rank: number; inMode: boolean }> = [];
+    const seen = new Set<string>();
+    for (const sku of inventorySkus) {
+      if (!sku?.name || seen.has(sku.sku_id)) continue;
+      const rank = rankSkuMatch(sku, q);
+      if (rank < 99) {
+        seen.add(sku.sku_id);
+        scored.push({ sku, rank, inMode: sku.mode === activeMode });
+      }
+    }
+    scored.sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      if (a.inMode !== b.inMode) return a.inMode ? -1 : 1;
+      const aStock = a.sku.stock_base_qty > 0 ? 1 : 0;
+      const bStock = b.sku.stock_base_qty > 0 ? 1 : 0;
+      if (aStock !== bStock) return bStock - aStock;
+      return a.sku.name.localeCompare(b.sku.name);
+    });
+    return scored.slice(0, MAX_SUGGESTIONS).map((s) => s.sku);
+  }, [activeQuery, isInputFocused, isListening, inventorySkus, activeMode]);
+
+  React.useEffect(() => {
+    setHighlightedIdx(-1);
+  }, [activeQuery, suggestions.length]);
+
+  const handleSelectSuggestion = (sku: SkuItem) => {
+    const nextValue = `${queryPrefix}${sku.name}`;
+    setTypedText(nextValue);
+    setTranscript(nextValue);
+    setActiveChip(null);
+    setIsInputFocused(false);
+    setHighlightedIdx(-1);
+  };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (suggestions.length === 0) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setHighlightedIdx((prev) => (prev + 1) % suggestions.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setHighlightedIdx((prev) =>
+        prev <= 0 ? suggestions.length - 1 : prev - 1
+      );
+    } else if (e.key === "Enter" && highlightedIdx >= 0) {
+      e.preventDefault();
+      handleSelectSuggestion(suggestions[highlightedIdx]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setIsInputFocused(false);
+      setHighlightedIdx(-1);
+    }
+  };
 
   React.useEffect(() => {
     setTypedText(transcript);
@@ -128,6 +260,8 @@ export function VoiceOrbDock({
     if (!clean) return;
     setActiveChip(null);
     setTranscript(clean);
+    setIsInputFocused(false);
+    setHighlightedIdx(-1);
     if (onSubmitTranscript) {
       onSubmitTranscript(clean);
     } else if (onChipClick) {
@@ -273,15 +407,87 @@ export function VoiceOrbDock({
         {/* Typeable Command Input & Submit + aria-live="polite" status */}
         <form
           onSubmit={handleFormSubmit}
-          className="flex-1 flex items-center gap-2 min-w-0"
+          className="relative flex-1 flex items-center gap-2 min-w-0"
         >
+          {suggestions.length > 0 && (
+            <ul
+              role="listbox"
+              aria-label="Inventory product suggestions"
+              data-testid="autocomplete-suggestions"
+              className={cn(
+                "absolute bottom-full left-0 right-0 mb-2 z-50",
+                "bg-surface border border-text/15 rounded-lg shadow-lg overflow-hidden",
+                "max-h-64 overflow-y-auto divide-y divide-text/10"
+              )}
+            >
+              {suggestions.map((sku, idx) => {
+                const isActive = idx === highlightedIdx;
+                const priceLabel = formatSuggestionPrice(sku);
+                const stockQty = Number(sku.stock_base_qty || 0);
+                return (
+                  <li key={sku.sku_id} role="option" aria-selected={isActive}>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handleSelectSuggestion(sku);
+                      }}
+                      className={cn(
+                        "w-full min-h-[44px] px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer",
+                        isActive
+                          ? "bg-primary/10 text-primary"
+                          : "hover:bg-text/5 text-text"
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="block text-sm font-semibold truncate">
+                          {sku.name}
+                        </span>
+                        {sku.salt_name && (
+                          <span className="block text-[11px] font-mono text-text/60 truncate">
+                            {sku.salt_name}
+                          </span>
+                        )}
+                      </div>
+                      <div className="shrink-0 flex items-center gap-2 font-mono text-[11px]">
+                        {priceLabel && (
+                          <span className="font-bold text-text">
+                            {priceLabel}
+                          </span>
+                        )}
+                        <span
+                          className={cn(
+                            "px-1.5 py-0.5 rounded font-bold",
+                            stockQty > 0
+                              ? "bg-secondary/15 text-secondary"
+                              : "bg-error/15 text-error"
+                          )}
+                        >
+                          {stockQty > 0
+                            ? `${stockQty} ${sku.base_unit}`
+                            : "OOS"}
+                        </span>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           <div className="flex-1 min-w-0 flex flex-col">
             <input
               type="text"
               value={typedText}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={suggestions.length > 0}
+              onFocus={() => setIsInputFocused(true)}
+              onBlur={() => setIsInputFocused(false)}
+              onKeyDown={handleInputKeyDown}
               onChange={(e) => {
                 setTypedText(e.target.value);
                 setTranscript(e.target.value);
+                setIsInputFocused(true);
               }}
               aria-label="Type voice command or item"
               placeholder={

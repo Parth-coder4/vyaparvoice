@@ -1052,6 +1052,29 @@ class LedgerService:
 
         updated_sku_ids: List[str] = []
         total_base_qty = 0.0
+        total_paise = 0
+
+        def _compute_intake_line_paise(
+            raw_item: Dict[str, Any],
+            qty_b: float,
+            unit_cost_paise: int,
+            unit_mrp_paise: int,
+            basis_qty: int,
+        ) -> int:
+            for key in ("line_total_paise", "total_paise", "amount_paise"):
+                raw_val = raw_item.get(key)
+                if raw_val is not None:
+                    try:
+                        parsed = int(round(float(raw_val)))
+                        if parsed > 0:
+                            return parsed
+                    except (TypeError, ValueError):
+                        pass
+            unit_paise = unit_cost_paise if unit_cost_paise > 0 else unit_mrp_paise
+            if unit_paise <= 0 or qty_b <= 0:
+                return 0
+            eff_basis = basis_qty if basis_qty and basis_qty > 0 else 1
+            return int(round((unit_paise * qty_b) / eff_basis))
 
         await _begin_write_tx(self.db)
         try:
@@ -1517,6 +1540,11 @@ class LedgerService:
 
                     updated_sku_ids.append(target_sku_id)
                     total_base_qty += qty_base
+                    existing_cost = int(derived_cost if derived_cost is not None else (sku_row["cost_paise"] or 0))
+                    existing_basis = int(sku_row["price_basis_qty"] or 1)
+                    total_paise += _compute_intake_line_paise(
+                        item, qty_base, existing_cost, batch_mrp, existing_basis
+                    )
                 else:
                     # New SKU creation: auto-upsert deterministically for OCR bills,
                     # require explicit metadata for manual/voice/barcode creation.
@@ -1721,6 +1749,9 @@ class LedgerService:
                     )
                     updated_sku_ids.append(new_sku_id)
                     total_base_qty += qty_base
+                    total_paise += _compute_intake_line_paise(
+                        item, qty_base, int(cost or 0), int(mrp or 0), int(price_basis_qty or 1)
+                    )
 
             # 3. Select Ledger Event Type
             source_lower = req.source.lower()
@@ -1739,6 +1770,7 @@ class LedgerService:
                 "item_count": len(req.items),
                 "updated_sku_ids": list(set(updated_sku_ids)),
                 "total_base_qty": total_base_qty,
+                "total_paise": int(total_paise),
             }
 
             # 4. Append to Ledger
@@ -2231,10 +2263,39 @@ class LedgerService:
             # Summarize payload
             try:
                 p_dict = json.loads(payload_json)
-                summary = (
-                    f"{event_type}: {p_dict.get('action') or p_dict.get('receipt_id') or p_dict.get('customer_name', '')} "
-                    f"Rs {p_dict.get('total_paise', 0) // 100}"
-                ).strip()
+                if event_type in ("STOCK_IN_OCR", "STOCK_IN_VOICE", "STOCK_IN_MANUAL"):
+                    label_parts = []
+                    if p_dict.get("distributor_name"):
+                        label_parts.append(str(p_dict["distributor_name"]))
+                    if p_dict.get("invoice_no"):
+                        label_parts.append(str(p_dict["invoice_no"]))
+                    header = " ".join(label_parts).strip()
+                    item_count = p_dict.get("item_count")
+                    qty_val = p_dict.get("total_base_qty")
+                    meta = f"{item_count} SKUs" if item_count is not None else ""
+                    if qty_val:
+                        meta = f"{meta}, {qty_val:g} units".strip(", ")
+                    evt_total_paise = int(p_dict.get("total_paise") or 0)
+                    if evt_total_paise > 0:
+                        rupees = evt_total_paise / 100.0
+                        amt_str = f"Rs {rupees:,.2f}" if evt_total_paise % 100 else f"Rs {evt_total_paise // 100:,}"
+                        detail = f"{header} ({meta}) {amt_str}" if meta else f"{header} {amt_str}"
+                    else:
+                        detail = f"{header} ({meta})" if meta else header
+                    summary = f"{event_type}: {detail}".strip()
+                elif event_type == "RETURN_MARKED":
+                    ret_label = p_dict.get("sku_id") or p_dict.get("batch_no") or p_dict.get("action") or "Return"
+                    ret_qty = p_dict.get("qty")
+                    summary = (
+                        f"{event_type}: {ret_label} ({ret_qty:g} units)"
+                        if ret_qty is not None
+                        else f"{event_type}: {ret_label}"
+                    )
+                else:
+                    summary = (
+                        f"{event_type}: {p_dict.get('action') or p_dict.get('receipt_id') or p_dict.get('customer_name', '')} "
+                        f"Rs {int(p_dict.get('total_paise', 0)) // 100}"
+                    ).strip()
             except Exception:
                 summary = f"{event_type} event"
 

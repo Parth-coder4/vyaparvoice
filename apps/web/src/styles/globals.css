@@ -5,6 +5,7 @@
 @tailwind utilities;
 
 body {
+  overflow-x: clip;
   color: var(--color-text);
   background-color: var(--color-background);
   font-family: var(--font-base);
